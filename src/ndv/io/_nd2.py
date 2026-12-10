@@ -1,70 +1,66 @@
-"""ND2 reader using the nd2 library."""
+"""Nikon ND2 files via the nd2 library."""
 
 from __future__ import annotations
 
-import atexit
 from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ndv.io._core import Channel, ImageFile, PlaneArray, check_series, normalize_color
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import xarray as xr
-
-EXTENSIONS: set[str] = {".nd2"}
+_FRAME_DIMS = {"C", "Y", "X", "S"}
 
 
-def can_read(path: Path) -> bool:
-    return path.is_file() and path.suffix.lower() in EXTENSIONS
-
-
-def imread(path: Path, *, series: int = 0, level: int = 0) -> xr.DataArray:
-    """Read an ND2 file."""
+def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+    # nd2 positions (P) are kept as a dimension, rather than as separate series
     import nd2
 
     f = nd2.ND2File(path)
-    atexit.register(f.close)
-    da = f.to_xarray(position=series, squeeze=False)
-
-    # Extract channel colors
-    ndv_display: dict[str, object] = {}
     try:
-        colors: dict[int, str] = {}
-        for i, ch in enumerate(f.metadata.channels):
-            rgb = ch.channel.colorRGB
-            cmap_name = _rgb_to_cmap(rgb)
-            if cmap_name:
-                colors[i] = cmap_name
-        if colors:
-            ndv_display["channel_colors"] = colors
+        check_series(series, 1)
+        sizes = dict(f.sizes)
+        dims = tuple(sizes)
+        shape = tuple(sizes.values())
+        lead = tuple(n for d, n in sizes.items() if d not in _FRAME_DIMS)
+        n_frames = f.attributes.sequenceCount
+        frame_shape = shape[len(lead) :]
+
+        def read_frame(idx: tuple[int, ...]) -> np.ndarray:
+            i = int(np.ravel_multi_index(idx, lead)) if idx else 0
+            if i >= n_frames:  # acquisition was stopped early
+                return np.zeros(frame_shape, f.dtype)
+            return np.asarray(f.read_frame(i))
+
+        data = PlaneArray(shape, f.dtype, len(lead), read_frame)
+
+        vs = f.voxel_size()
+        channels = [
+            Channel(name=ch.channel.name, color=_channel_color(ch.channel))
+            for ch in (f.metadata.channels or [])
+        ]
     except Exception:
-        pass
+        f.close()
+        raise
 
-    if ndv_display:
-        da.attrs["ndv_display"] = ndv_display
+    return ImageFile(
+        data,
+        dims,
+        scales={"X": vs.x, "Y": vs.y, "Z": vs.z},
+        channels=channels if not f.is_rgb else (),
+        significant_bits=f.attributes.bitsPerComponentSignificant,
+        path=path,
+        reader="nd2",
+        handle=f,
+    )
 
-    # Keep file handle alive — dask arrays in da reference it
-    da.attrs["_nd2_file"] = f
-    return da
 
-
-def _rgb_to_cmap(rgb: int) -> str | None:
-    """Convert an RGB integer to a cmap name."""
-    r = (rgb >> 16) & 0xFF
-    g = (rgb >> 8) & 0xFF
-    b = rgb & 0xFF
-
-    if r > 200 and g < 50 and b < 50:
-        return "red"
-    if r < 50 and g > 200 and b < 50:
-        return "green"
-    if r < 50 and g < 50 and b > 200:
-        return "blue"
-    if r > 200 and g > 200 and b < 50:
-        return "yellow"
-    if r > 200 and g < 50 and b > 200:
-        return "magenta"
-    if r < 50 and g > 200 and b > 200:
-        return "cyan"
-    if r > 200 and g > 200 and b > 200:
-        return "gray"
+def _channel_color(ch: object) -> str | None:
+    if (color := getattr(ch, "color", None)) is not None:
+        return normalize_color(color)
+    # older nd2 versions: colorRGB(A) is a 0xAABBGGRR integer
+    if (v := getattr(ch, "colorRGB", None)) is not None:
+        return normalize_color((v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF))
     return None

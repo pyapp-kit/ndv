@@ -1,38 +1,96 @@
-"""command-line program."""
+"""`ndv` command line program: view (almost) any microscopy file."""
 
 from __future__ import annotations
 
 import argparse
-from typing import Any
+import logging
+import sys
+from typing import TYPE_CHECKING
 
-from ndv.util import imshow
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ndv.io import ImageFile
 
 
-def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="ndv: ndarray viewer")
-    parser.add_argument("path", type=str, help="File to view")
+class _StderrHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        print(
+            f"{record.name} {record.levelname}: {record.getMessage()}", file=sys.stderr
+        )
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    from ndv.io import READERS
+
+    parser = argparse.ArgumentParser(
+        prog="ndv",
+        description="View a microscopy image file or (OME-)Zarr store/URL with ndv.",
+    )
+    parser.add_argument("path", help="file, zarr directory, or OME-Zarr URL")
     parser.add_argument(
-        "-s", "--series", type=int, default=0, help="Series index (default: 0)"
+        "-s", "--series", type=int, default=0, help="series/scene to show (default: 0)"
     )
     parser.add_argument(
-        "-l", "--level", type=int, default=0, help="Resolution level (default: 0)"
+        "-l",
+        "--level",
+        type=int,
+        default=None,
+        help="pyramid level, 0 = full resolution (default: auto)",
     )
-    return parser.parse_args()
+    parser.add_argument("--reader", choices=list(READERS), help="force a reader")
+    parser.add_argument(
+        "--info", action="store_true", help="print image info and exit (no GUI)"
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    return parser.parse_args(argv)
 
 
-def main() -> None:
+def _describe(img: ImageFile) -> str:
+    lines = [img.summary_info()]
+    if img.scales:
+        scale_str = ", ".join(f"{k}={v:.4g}" for k, v in img.scales.items())
+        lines.append(f"  pixel size (µm): {scale_str}")
+    for i, ch in enumerate(img.channels):
+        lines.append(f"  channel {i}: {ch.name or '-'} {ch.color or ''}".rstrip())
+    if img.series_count > 1:
+        lines.append(
+            f"  showing series {img.series} of {img.series_count} (use --series N)"
+        )
+    if img.level_count > 1:
+        lines.append(
+            f"  showing level {img.level} of {img.level_count} (use --level N)"
+        )
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
     """Run the command-line program."""
-    from ndv import io
+    args = _parse_args(argv)
+    logger = logging.getLogger("ndv")
+    logger.setLevel(logging.DEBUG if args.verbose else logging.INFO)
+    if not any(isinstance(h, _StderrHandler) for h in logger.handlers):
+        logger.addHandler(_StderrHandler())
+    from ndv.io import imread
 
-    args = _parse_args()
-    data = io.imread(args.path, series=args.series, level=args.level)
+    try:
+        img = imread(
+            args.path, series=args.series, level=args.level, reader=args.reader
+        )
+    except (FileNotFoundError, ValueError, IndexError, ImportError) as e:
+        if args.verbose:
+            raise
+        sys.exit(f"ndv: {type(e).__name__}: {e}")
 
-    display_kwargs: dict[str, Any] = {}
-    if ndv_display := data.attrs.pop("ndv_display", None):
-        if colors := ndv_display.get("channel_colors"):
-            display_kwargs["luts"] = {i: {"cmap": c} for i, c in colors.items()}
+    print(_describe(img), file=sys.stderr)
+    if args.info:
+        img.close()
+        return
 
-    if "C" in data.dims and data.sizes["C"] > 1:
-        display_kwargs.setdefault("channel_mode", "composite")
+    from ndv import imshow
 
-    imshow(data, **display_kwargs)
+    imshow(img, **img.display_kwargs())
+
+
+if __name__ == "__main__":
+    main()

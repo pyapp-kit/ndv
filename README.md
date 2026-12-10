@@ -33,6 +33,28 @@ viewer.show()
 ndv.run_app()
 ```
 
+### Opening files
+
+With the `io` extra, the `ndv` command opens most microscopy files directly:
+
+```sh
+uvx --from "ndv[qt,io]" ndv path/to/file.czi
+```
+
+Data is read lazily (only the planes you look at), and channel names, colors
+and physical pixel sizes come from the file's metadata. TIFF (OME, ImageJ, SVS,
+LSM, ...), ND2, CZI, LIF, OME-Zarr (local or URL), common 2D image formats and
+`.npy` files use native Python readers; anything else is opened with
+[Bio-Formats](https://www.openmicroscopy.org/bio-formats/) via
+[bffile](https://github.com/imaging-formats/bffile) (Java is downloaded
+automatically on first use). Run `ndv --help` for options (series, pyramid
+level, ...). From Python:
+
+```python
+img = ndv.io.imread("path/to/file.nd2")
+ndv.imshow(img, **img.display_kwargs())
+```
+
 > [!TIP]
 > To embed the viewer in a broader Qt or wxPython application, you can
 > access the viewer's

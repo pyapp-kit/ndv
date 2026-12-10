@@ -1,74 +1,69 @@
-"""Bio-Formats fallback reader using bffile."""
+"""Fallback for everything else: Bio-Formats (Java) via bffile."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ndv.io._core import (
+    Channel,
+    ImageFile,
+    check_series,
+    normalize_color,
+    pick_level,
+    to_um,
+)
+
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import ome_types
-    import xarray as xr
 
-EXTENSIONS: set[str] = set()  # fallback — handles anything
-
-
-def can_read(path: Path) -> bool:
-    return True
-
-
-def imread(path: Path, *, series: int = 0, level: int = 0) -> xr.DataArray:
-    """Read a file using Bio-Formats via bffile."""
+def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
     from bffile import BioFile
 
-    bf = BioFile(path)
-    bf.open()
-    da = bf.to_xarray(series=series, resolution=-1)
-
-    # Extract channel colors from OME metadata
-    ndv_display: dict[str, object] = {}
+    bf = BioFile(path).open()
     try:
-        ome = bf.ome_metadata
-        img = ome.images[series]
-        channels = img.pixels.channels
-        colors: dict[int, str] = {}
-        for i, ch in enumerate(channels):
-            if ch.color is not None:
-                cmap_name = _ome_color_to_cmap(ch.color)
-                if cmap_name:
-                    colors[i] = cmap_name
-        if colors:
-            ndv_display["channel_colors"] = colors
+        series = check_series(series, len(bf))
+        n_res = bf.core_metadata(series).resolution_count
+        yx = [
+            (cm.shape.y, cm.shape.x)
+            for cm in (bf.core_metadata(series, r) for r in range(n_res))
+        ]
+        level, n_levels = pick_level(yx, level)
+        arr = bf.as_array(series, resolution=level)
+
+        scales: dict[str, float] = {}
+        channels: list[Channel] = []
+        bits = bf.core_metadata(series).bits_per_pixel or None
+        if series < len(images := bf.ome_metadata.images):
+            pix = images[series].pixels
+            for ax in "XYZ":
+                size = getattr(pix, f"physical_size_{ax.lower()}")
+                unit = getattr(pix, f"physical_size_{ax.lower()}_unit", None)
+                if (um := to_um(size, unit)) is not None:
+                    scales[ax] = um
+            channels = [
+                Channel(name=ch.name, color=normalize_color(ch.color))
+                for ch in pix.channels
+            ]
+            bits = pix.significant_bits or bits
+        for ax, full, cur in zip("YX", yx[0], yx[level], strict=True):
+            if ax in scales:
+                scales[ax] *= full / cur
     except Exception:
-        pass
+        bf.close()
+        raise
 
-    if ndv_display:
-        da.attrs["ndv_display"] = ndv_display
-
-    # Keep file handle alive
-    da.attrs["_biofile"] = bf
-    return da
-
-
-def _ome_color_to_cmap(color: ome_types.model.Color) -> str | None:
-    """Convert an ome_types Color to a cmap name."""
-    try:
-        r, g, b = color.as_rgb_tuple(alpha=False)  # pyright: ignore[reportAssignmentType]
-    except AttributeError:
-        return None
-
-    if r > 200 and g < 50 and b < 50:
-        return "red"
-    if r < 50 and g > 200 and b < 50:
-        return "green"
-    if r < 50 and g < 50 and b > 200:
-        return "blue"
-    if r > 200 and g > 200 and b < 50:
-        return "yellow"
-    if r > 200 and g < 50 and b > 200:
-        return "magenta"
-    if r < 50 and g > 200 and b > 200:
-        return "cyan"
-    if r > 200 and g > 200 and b > 200:
-        return "gray"
-    return None
+    return ImageFile(
+        arr,
+        arr.dims,
+        scales=scales,
+        channels=channels,
+        significant_bits=bits,
+        path=path,
+        reader="bioformats",
+        series=series,
+        series_count=len(bf),
+        level=level,
+        level_count=n_levels,
+        handle=bf,
+    )
