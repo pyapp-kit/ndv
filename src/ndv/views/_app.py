@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
-from enum import Enum
+from enum import StrEnum
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
@@ -37,7 +37,7 @@ _APP: NDVApp | None = None
 """Singleton instance of the current (GUI) application. Once set it shouldn't change."""
 
 
-class GuiFrontend(str, Enum):
+class GuiFrontend(StrEnum):
     """Enum of available GUI frontends.
 
     Attributes
@@ -55,7 +55,7 @@ class GuiFrontend(str, Enum):
     WX = "wx"
 
 
-class CanvasBackend(str, Enum):
+class CanvasBackend(StrEnum):
     """Enum of available canvas backends.
 
     Attributes

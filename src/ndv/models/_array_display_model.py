@@ -1,12 +1,11 @@
 """General model for ndv."""
 
 import warnings
-from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypedDict, cast
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeAlias, TypedDict, cast
 
 from cmap import Colormap
 from pydantic import Field, computed_field, model_validator
-from typing_extensions import Self
 
 from ndv._types import AxisKey, ChannelKey, Slice
 
@@ -75,7 +74,7 @@ def _default_luts() -> LUTMap:
     )
 
 
-class ChannelMode(str, Enum):
+class ChannelMode(StrEnum):
     """Channel display mode.
 
     Attributes
@@ -105,9 +104,6 @@ class ChannelMode(str, Enum):
     COMPOSITE = "composite"
     COLOR = "color"
     RGBA = "rgba"
-
-    def __str__(self) -> str:
-        return self.value
 
     def is_multichannel(self) -> bool:
         """Return whether this mode displays multiple channels.
