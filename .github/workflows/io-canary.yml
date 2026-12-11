@@ -14,7 +14,7 @@ jobs:
       UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --no-dev --extra io --group test
       - run: uv pip install --upgrade czifile liffile
       - run: uv pip list | grep -E "czifile|liffile" >> "$GITHUB_STEP_SUMMARY"

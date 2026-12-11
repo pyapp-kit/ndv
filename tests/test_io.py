@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
@@ -29,7 +30,19 @@ if TYPE_CHECKING:
 
     from _pytest.fixtures import FixtureRequest
 
-tifffile = pytest.importorskip("tifffile")
+tifffile = pytest.importorskip("tifffile")  # (skips all of this without `io` extra)
+
+import imagecodecs  # noqa: E402
+import mrc  # noqa: E402
+import nd2  # noqa: E402
+import tensorstore as ts  # noqa: E402
+import yaozarrs  # noqa: E402
+from yaozarrs import DimSpec, v05, write  # noqa: E402
+
+import ndv  # noqa: E402
+from ndv._cli import main  # noqa: E402
+from ndv._io import _dispatch  # noqa: E402
+from ndv._io._zarr import _chunk_depth  # noqa: E402
 
 
 def _read_all(img: ImageFile) -> np.ndarray:
@@ -334,9 +347,6 @@ def test_rgb_tiff(tmp_path: Path) -> None:
 
 
 def test_ome_zarr(tmp_path: Path) -> None:
-    yaozarrs = pytest.importorskip("yaozarrs")
-    pytest.importorskip("tensorstore")
-    from yaozarrs import DimSpec, v05, write
 
     dims = [
         DimSpec(name="c"),
@@ -386,8 +396,6 @@ def test_ome_zarr(tmp_path: Path) -> None:
 
 
 def test_plain_zarr_arrays(tmp_path: Path) -> None:
-    ts = pytest.importorskip("tensorstore")
-    pytest.importorskip("yaozarrs")
     root = tmp_path / "plain.zarr"
     root.mkdir()
     (root / "zarr.json").write_text('{"zarr_format": 3, "node_type": "group"}')
@@ -431,7 +439,6 @@ def test_numpy_files(tmp_path: Path) -> None:
 
 
 def test_png(tmp_path: Path) -> None:
-    imagecodecs = pytest.importorskip("imagecodecs")
     data = np.random.default_rng(0).integers(0, 255, (16, 16, 3), np.uint8)
     imagecodecs.imwrite(tmp_path / "a.png", data)
     img = imread(tmp_path / "a.png")
@@ -455,7 +462,7 @@ def test_imread_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bad.write_bytes(b"not a tiff")
     # make Bio-Formats unavailable so we get a clean error with an install hint
     monkeypatch.setitem(
-        __import__("ndv._io._dispatch")._io._dispatch.READERS,
+        _dispatch.READERS,
         "bioformats",
         ("ndv._io._bioformats", "read", "not_a_real_package"),
     )
@@ -464,7 +471,6 @@ def test_imread_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_imread_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from ndv._io import _dispatch
 
     bad = tmp_path / "bad.tif"
     bad.write_bytes(b"not a tiff")
@@ -474,7 +480,7 @@ def test_imread_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def _fake_loader(results: dict[str, ImageFile]) -> Callable:
-    real = __import__("ndv._io._dispatch")._io._dispatch._load_reader
+    real = _dispatch._load_reader
 
     def load(name: str) -> Callable:
         if name in results:
@@ -490,7 +496,6 @@ def _fake_loader(results: dict[str, ImageFile]) -> Callable:
 def test_cli_info(
     tmp_path: Path, tczyx: np.ndarray, capsys: pytest.CaptureFixture
 ) -> None:
-    from ndv._cli import main
 
     path = tmp_path / "test.ome.tif"
     tifffile.imwrite(path, tczyx, ome=True, metadata=OME_META)
@@ -507,8 +512,6 @@ def test_cli_info(
 def test_cli_shows_viewer(
     tmp_path: Path, tczyx: np.ndarray, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import ndv
-    from ndv._cli import main
 
     shown: dict = {}
     monkeypatch.setattr(ndv, "imshow", lambda data, **kw: shown.update(kw, data=data))
@@ -538,8 +541,6 @@ def test_unique_dims(tmp_path: Path) -> None:
 
 
 def test_zarr_null_dims_and_root_arrays(tmp_path: Path) -> None:
-    ts = pytest.importorskip("tensorstore")
-    pytest.importorskip("yaozarrs")
     data = np.arange(2 * 3 * 4 * 5, dtype=np.uint16).reshape(2, 3, 4, 5)
     for name, driver, extra in [
         ("null_dims.zarr", "zarr3", {"dimension_names": [None, None, "y", "x"]}),
@@ -623,7 +624,7 @@ def test_binary_only_ome_tiff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     path = tmp_path / "binonly.ome.tif"
     tifffile.imwrite(path, np.zeros((8, 8), np.uint8), description=xml, metadata=None)
     monkeypatch.setitem(
-        __import__("ndv._io._dispatch")._io._dispatch.READERS,
+        _dispatch.READERS,
         "bioformats",
         ("ndv._io._bioformats", "read", "not_a_real_package"),
     )
@@ -657,7 +658,6 @@ def test_tiff_resolution_in_cm(tmp_path: Path) -> None:
 
 
 def test_gray_alpha_png(tmp_path: Path) -> None:
-    imagecodecs = pytest.importorskip("imagecodecs")
     la = np.zeros((10, 12, 2), np.uint8)
     imagecodecs.imwrite(tmp_path / "la.png", la)
     assert imread(tmp_path / "la.png").dims == ("Y", "X", "S")
@@ -704,10 +704,6 @@ def test_pick_level_byte_budget() -> None:
 
 
 def test_chunk_depth() -> None:
-    pytest.importorskip("yaozarrs")
-    from types import SimpleNamespace
-
-    from ndv._io._zarr import _chunk_depth
 
     dims = ["T", "C", "Z", "Y", "X"]
     v2 = SimpleNamespace(chunks=[1, 2, 64, 64, 64])
@@ -761,7 +757,6 @@ def sample(
 
 
 def test_nd2(sample: Callable[[str], Path]) -> None:
-    pytest.importorskip("nd2")
     img = imread(sample("ND2_dims_p4z5t3c2y32x32.nd2"))
     assert img.reader == "nd2"
     assert img.sizes() == {"T": 3, "P": 4, "Z": 5, "C": 2, "Y": 32, "X": 32}
@@ -771,7 +766,6 @@ def test_nd2(sample: Callable[[str], Path]) -> None:
     assert [c.name for c in img.channels] == ["Widefield Green", "Widefield Red"]
     assert [c.color for c in img.channels] == ["#5bff00", "#ff5500"]
     assert img.isel({0: 2, 1: 3, 2: 4}).shape == (2, 32, 32)
-    import nd2
 
     with nd2.ND2File(img.path) as f:
         np.testing.assert_array_equal(_read_all(img), f.asarray())
@@ -828,7 +822,6 @@ def test_lif(sample: Callable[[str], Path]) -> None:
 
 
 def test_dv(sample: Callable[[str], Path]) -> None:
-    mrc = pytest.importorskip("mrc")
     path = sample("toxo.dv")
     img = imread(path)
     assert img.reader == "mrc"
@@ -857,5 +850,5 @@ def test_bioformats(sample: Callable[[str], Path]) -> None:
     np.testing.assert_array_equal(img.isel({1: 1, 2: 3})[0], dv.isel({0: 1, 2: 3})[0])
     assert [c.color for c in img.channels] == [None, None]  # file sets no Color
     # forcing bioformats on a format that has a native reader
-    nd2 = imread(sample("ND2_dims_p4z5t3c2y32x32.nd2"), reader="bioformats")
-    assert nd2.series_count == 4
+    via_bf = imread(sample("ND2_dims_p4z5t3c2y32x32.nd2"), reader="bioformats")
+    assert via_bf.series_count == 4
