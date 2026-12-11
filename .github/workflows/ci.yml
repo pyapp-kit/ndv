@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv run pyright
@@ -35,42 +35,49 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.13"]
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.14"]
         gui: [pyside, pyqt, jupyter, wxpython]
         canvas: [vispy, pygfx]
         exclude:
-          # wxpython does not build wheels for ubuntu or macos-latest py3.10
+          # wxpython does not build wheels for ubuntu
           - os: ubuntu-latest
             gui: wxpython
-          - os: macos-latest
-            gui: wxpython
-            python-version: "3.10"
-          # FIXME: Prone to segfaults
-          - os: macos-latest
-            gui: pyside
-            canvas: vispy
-          # FIXME: Prone to segfaults
-          - os: macos-latest
-            gui: pyqt
-            canvas: vispy
 
         include:
-          # Check macos+vispy
-          - os: macos-15
-            python-version: "3.13"
-            gui: pyside
+          # macOS runners are scarce: cover each gui/canvas pair once,
+          # alternating python versions, rather than the full grid.
+          - os: macos-latest
+            python-version: "3.14"
+            gui: jupyter
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.11"
+            gui: jupyter
             canvas: vispy
-          - os: macos-15
-            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.14"
             gui: pyqt
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.11"
+            gui: pyside
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.14"
+            gui: wxpython
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.14"
+            gui: wxpython
             canvas: vispy
+          # Qt + vispy is prone to segfaults on macos-latest, so use macos-15
           - os: macos-15
-            python-version: "3.10"
+            python-version: "3.14"
             gui: pyside
             canvas: vispy
           - os: macos-15
-            python-version: "3.10"
+            python-version: "3.11"
             gui: pyqt
             canvas: vispy
           # spot-check a few more python versions
@@ -83,21 +90,13 @@ jobs:
             gui: jupyter
             canvas: pygfx
           - os: ubuntu-latest
-            python-version: "3.11"
-            gui: pyqt
-            canvas: vispy
-          - os: ubuntu-latest
             python-version: "3.12"
             gui: pyqt
-            canvas: pygfx
-          - os: ubuntu-latest
-            python-version: "3.14"
-            gui: jupyter
             canvas: pygfx
 
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - uses: pyvista/setup-headless-display-action@main
@@ -126,12 +125,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.13"]
+        python-version: ["3.11", "3.14"]
         gui: [pyqt, jupyter]
         canvas: [vispy, pygfx]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - uses: pyvista/setup-headless-display-action@main
@@ -152,11 +151,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.13"]
+        python-version: ["3.11", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - uses: pyvista/setup-headless-display-action@main
@@ -217,7 +216,7 @@ jobs:
       UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: 📚 Build docs
         run: uv run --group docs mkdocs build --strict
       - uses: actions/upload-artifact@v7
