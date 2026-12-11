@@ -82,14 +82,20 @@ def main(argv: Sequence[str] | None = None) -> None:
             raise
         sys.exit(f"ndv: {type(e).__name__}: {e}")
 
-    print(_describe(img), file=sys.stderr)
     if args.info:
+        print(_describe(img))
         img.close()
         return
+    print(_describe(img), file=sys.stderr)
 
     from ndv import imshow
 
-    imshow(img, **img.display_kwargs())
+    try:
+        imshow(img, **img.display_kwargs())
+    except RuntimeError as e:
+        if "Could not find an appropriate" not in str(e) or args.verbose:
+            raise
+        sys.exit(f"ndv: {e}\n\nInstall a GUI with: pip install 'ndv[qt,io]'")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from ndv._io._core import (
     check_series,
     normalize_color,
     pick_level,
+    pixel_bytes,
     to_um,
 )
 
@@ -28,7 +29,9 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
             (cm.shape.y, cm.shape.x)
             for cm in (bf.core_metadata(series, r) for r in range(n_res))
         ]
-        level, n_levels = pick_level(yx, level)
+        full = bf.as_array(series)
+        px_bytes = pixel_bytes(full.dims, full.shape, full.dtype)
+        level, n_levels = pick_level(yx, level, px_bytes)
         arr = bf.as_array(series, resolution=level)
 
         scales: dict[str, float] = {}

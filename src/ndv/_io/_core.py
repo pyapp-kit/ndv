@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import math
 import sys
 import threading
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 # Pyramid levels whose planes are larger than this (in Y or X) are skipped when
 # picking a level automatically (ndv currently loads whole planes).
 MAX_AUTO_PLANE_SIZE = 16384
+# ... and that needs at most this many bytes for the planes shown at once
+MAX_AUTO_PLANE_BYTES = 2**30
 # Above this many channels, show one channel at a time ("color" mode) by default.
 MAX_COMPOSITE_CHANNELS = 8
 
@@ -161,7 +164,7 @@ class ImageFile(DataWrapper[Any]):
     def __init__(
         self,
         data: Any,
-        dims: Sequence[str],
+        dims: Sequence[str | None],
         *,
         scales: Mapping[str, float] | None = None,
         channels: Sequence[Channel] = (),
@@ -175,9 +178,17 @@ class ImageFile(DataWrapper[Any]):
         level_count: int = 1,
         handle: Any = None,
     ) -> None:
-        self._dims = tuple(dims)
+        # dims must be unique strings: rename missing and repeated ones (e.g.
+        # tifffile's 'Q' for unknown axes, or null zarr dimension_names)
+        given = ["" if d is None else str(d) for d in dims]
+        self._dims = tuple(
+            d if d and given.count(d) == 1 else f"dim_{i}" for i, d in enumerate(given)
+        )
         if len(self._dims) != len(data.shape):
             raise ValueError(f"dims {self._dims} don't match shape {data.shape}")
+        dt = np.dtype(getattr(data.dtype, "numpy_dtype", data.dtype))
+        if dt.kind not in "biuf":
+            raise ValueError(f"can't display data of type {dt}")
         self._sizes: dict[Hashable, int] = dict(
             zip(self._dims, (int(s) for s in data.shape), strict=True)
         )
@@ -193,6 +204,9 @@ class ImageFile(DataWrapper[Any]):
                 self._coords[dim] = range(size)
         if channels and len(channels) != self._sizes.get("C", 1):
             channels = ()  # metadata doesn't match the data, don't trust it
+        if len(channels) > 1 and len({ch.color for ch in channels}) == 1:
+            # e.g. every channel white: use ndv's default colors instead
+            channels = [dataclasses.replace(ch, color=None) for ch in channels]
         self.channels: tuple[Channel, ...] = tuple(channels)
         names = [ch.name for ch in self.channels]
         if isinstance(self._coords.get("C"), range) and names and all(names):
@@ -267,7 +281,7 @@ class ImageFile(DataWrapper[Any]):
         kw: dict[str, Any] = {}
         if "Y" in sizes and "X" in sizes:
             kw["visible_axes"] = ("Y", "X")
-        if sizes.get("S", 1) in (3, 4) and self._dims[-1] == "S":
+        if sizes.get("S", 1) in (3, 4):
             kw["channel_axis"] = "S"
             kw["channel_mode"] = "rgba"
         elif (nc := sizes.get("C", 1)) > 1:
@@ -371,26 +385,43 @@ def ome_int_color(value: int | str) -> str | None:
     return normalize_color(((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF))
 
 
+class SeriesError(IndexError):
+    """The requested series or pyramid level doesn't exist."""
+
+
+def pixel_bytes(dims: Sequence[str], shape: Sequence[int], dtype: Any) -> int:
+    """Bytes per (Y, X) pixel for everything displayed at once (channels, RGB)."""
+    sizes = dict(zip(dims, shape, strict=False))
+    nc = sizes.get("C", 1)
+    shown = nc if nc <= MAX_COMPOSITE_CHANNELS else 1
+    return int(np.dtype(dtype).itemsize) * shown * sizes.get("S", 1)
+
+
 def pick_level(
-    plane_shapes: Sequence[tuple[int, int]], level: int | None
+    plane_shapes: Sequence[tuple[int, int]], level: int | None, px_bytes: int = 1
 ) -> tuple[int, int]:
     """Return `(level, n_levels)`, choosing a level automatically if None.
 
-    The automatic choice is the highest resolution level whose (Y, X) plane fits
-    within `MAX_AUTO_PLANE_SIZE`.
+    The automatic choice is the highest resolution level whose (Y, X) planes fit
+    within `MAX_AUTO_PLANE_SIZE` and `MAX_AUTO_PLANE_BYTES` (`px_bytes` is the
+    number of bytes per pixel that are displayed at once).
     """
     n = len(plane_shapes)
     if level is None:
-        for i, yx in enumerate(plane_shapes):
-            if max(yx) <= MAX_AUTO_PLANE_SIZE:
+        for i, (y, x) in enumerate(plane_shapes):
+            if max(y, x) <= MAX_AUTO_PLANE_SIZE and y * x * px_bytes <= (
+                MAX_AUTO_PLANE_BYTES
+            ):
                 return i, n
         return n - 1, n
     if not -n <= level < n:
-        raise IndexError(f"level {level} out of range: file has {n} level(s)")
+        raise SeriesError(f"level {level} out of range: file has {n} level(s)")
     return level % n, n
 
 
 def check_series(series: int, count: int) -> int:
+    if count == 0:
+        raise ValueError("no images found in file")
     if not -count <= series < count:
-        raise IndexError(f"series {series} out of range: file has {count} series")
+        raise SeriesError(f"series {series} out of range: file has {count} series")
     return series % count

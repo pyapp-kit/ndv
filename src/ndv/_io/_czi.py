@@ -13,6 +13,7 @@ from ndv._io._core import (
     check_series,
     normalize_color,
     pick_level,
+    pixel_bytes,
     to_um,
 )
 
@@ -36,7 +37,10 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
             check_series(series, 1)
             base = czi.scenes()
         yx = [(lvl.sizes.get("Y", 1), lvl.sizes.get("X", 1)) for lvl in base.levels]
-        level, n_levels = pick_level(yx, level)
+        full = base.levels[0]
+        level, n_levels = pick_level(
+            yx, level, pixel_bytes(full.dims, full.shape, full.dtype)
+        )
         img = base.levels[level]
 
         dims = img.dims

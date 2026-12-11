@@ -11,6 +11,7 @@ from ndv._io._core import (
     check_series,
     normalize_color,
     pick_level,
+    pixel_bytes,
     to_um,
 )
 
@@ -32,38 +33,63 @@ def read(path: str, *, series: int = 0, level: int | None = None) -> ImageFile:
 
     try:
         root = yaozarrs.open_group(path)
-    except ValueError:  # maybe the path is an array: open it from its parent
-        parent, _, name = path.rstrip("/").rpartition("/")
-        nodes = [yaozarrs.open_group(parent).get(name)]
+    except ValueError:  # a plain array (possibly at the root of the store)
+        root, nodes = None, [_open_array(path)]
     else:
         nodes = _series_nodes(root)
 
-    if not nodes or any(n is None for n in nodes):
+    if not nodes:
         raise ValueError(f"No images found in zarr store {path}")
     series = check_series(series, len(nodes))
     node = nodes[series]
-    if type(node).__name__ == "ZarrArray":
-        dims = node.dimension_names or [f"dim_{i}" for i in range(node.ndim)]
+    if isinstance(node, str):  # only open the series we show
+        node = _get(root, node)
+        if node is None:
+            raise ValueError(f"Missing image {nodes[series]!r} in zarr store {path}")
+    dims: list[str | None]
+    if isinstance(node, tuple):  # (tensorstore, dims) from _open_array
+        store, dims = node
         kwargs: dict[str, Any] = {"reader": "zarr"}
+    elif type(node).__name__ == "ZarrArray":
+        dims = node.dimension_names or [None] * node.ndim
+        kwargs = {"reader": "zarr"}
         store = node.to_tensorstore()
         dims = [_dim_name(d) for d in dims]
     else:
-        store, dims, kwargs = _read_image(node, level)
+        store, image_dims, kwargs = _read_image(node, level)
+        dims = list(image_dims)
 
     return ImageFile(
         store, dims, path=path, series=series, series_count=len(nodes), **kwargs
     )
 
 
+def _open_array(path: str) -> tuple[Any, list[str | None]]:
+    import tensorstore as ts
+
+    kvstore = path if "://" in path else {"driver": "file", "path": path}
+    errors = []
+    for driver in ("zarr3", "zarr"):
+        try:
+            arr = ts.open({"driver": driver, "kvstore": kvstore}, read=True).result()
+        except Exception as e:
+            errors.append(e)
+            continue
+        names = [d.label or None for d in arr.domain]
+        return arr, [_dim_name(n) if n else None for n in names]
+    raise ValueError(f"Not a zarr group or array: {path} ({errors[-1]})")
+
+
 def _read_image(group: ZarrGroup, level: int | None) -> tuple[Any, list[str], dict]:
     image = group.ome_metadata()
     ms = image.multiscales[0]
     axes = ms.axes if hasattr(ms, "axes") else ms.coordinateSystems[-1].axes
-    dims = [_dim_name(ax) for ax in axes]
+    dims = [_dim_name(ax) or f"dim_{i}" for i, ax in enumerate(axes)]
 
     arrays = [_get(group, ds.path) for ds in ms.datasets]
     yx = [_yx(dims, a.shape) for a in arrays]
-    level, n_levels = pick_level(yx, level)
+    px_bytes = pixel_bytes(dims, arrays[0].shape, arrays[0].dtype)
+    level, n_levels = pick_level(yx, level, px_bytes)
     store = arrays[level].to_tensorstore()
 
     scales: dict[str, float] = {}
@@ -117,9 +143,11 @@ def _series_nodes(root: ZarrGroup) -> list[Any]:
         except ValueError:
             pass
     if not paths and kind == "Plate":
-        for well in meta.plate.wells:
-            wmeta = _get(root, well.path).ome_metadata()
-            paths.extend(f"{well.path}/{im.path}" for im in wmeta.well.images)
+        well_paths = [well.path for well in meta.plate.wells]
+        root.prefetch_children(well_paths)  # (fetches remote metadata in parallel)
+        for wpath in well_paths:
+            wmeta = _get(root, wpath).ome_metadata()
+            paths.extend(f"{wpath}/{im.path}" for im in wmeta.well.images)
     elif kind == "Well":
         paths = [im.path for im in meta.well.images]
     elif meta is None:  # not OME: look for child images, then child arrays
@@ -134,7 +162,7 @@ def _series_nodes(root: ZarrGroup) -> list[Any]:
         return images or arrays
     elif not paths:
         raise ValueError(f"Don't know how to display OME-Zarr {kind!r} groups.")
-    return [_get(root, p) for p in paths]
+    return paths
 
 
 def _get(group: ZarrGroup, path: str) -> Any:
@@ -151,7 +179,9 @@ def _local_children(group: ZarrGroup) -> list[str]:
     return sorted(c.name for c in root.iterdir() if c.is_dir()) if root.is_dir() else []
 
 
-def _dim_name(ax: Any) -> str:
+def _dim_name(ax: Any) -> str | None:
+    if ax is None:
+        return None
     name = str(getattr(ax, "name", ax))
     if getattr(ax, "type", None) == "channel" or name.lower() in ("c", "channel"):
         return "C"

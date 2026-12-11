@@ -13,6 +13,8 @@ import pytest
 from ndv._io import Channel, ImageFile, imread
 from ndv._io._core import (
     PlaneArray,
+    SeriesError,
+    check_series,
     color_to_cmap,
     normalize_color,
     ome_int_color,
@@ -446,8 +448,8 @@ def test_imread_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         imread(tmp_path / "missing.tif")
     with pytest.raises(ValueError, match="Unknown reader"):
         imread(tmp_path, reader="nope")
-    with pytest.raises(ValueError, match="Only"):
-        imread("https://example.com/file.tif")
+    with pytest.raises(ValueError, match="only OME-Zarr is supported for URLs"):
+        imread("http://127.0.0.1:9/file.tif")  # (nothing listens on port 9)
 
     bad = tmp_path / "bad.tif"
     bad.write_bytes(b"not a tiff")
@@ -493,10 +495,10 @@ def test_cli_info(
     path = tmp_path / "test.ome.tif"
     tifffile.imwrite(path, tczyx, ome=True, metadata=OME_META)
     main([str(path), "--info"])
-    err = capsys.readouterr().err
-    assert "test.ome.tif [tifffile] (T:2, C:2, Z:3, Y:32, X:48), uint16" in err
-    assert "pixel size (µm): X=0.1, Y=0.1, Z=0.5" in err
-    assert "channel 1: GFP #00ff00" in err
+    out = capsys.readouterr().out  # (--info goes to stdout, so it can be piped)
+    assert "test.ome.tif [tifffile] (T:2, C:2, Z:3, Y:32, X:48), uint16" in out
+    assert "pixel size (µm): X=0.1, Y=0.1, Z=0.5" in out
+    assert "channel 1: GFP #00ff00" in out
 
     with pytest.raises(SystemExit, match="FileNotFoundError"):
         main([str(tmp_path / "missing.tif")])
@@ -516,6 +518,186 @@ def test_cli_shows_viewer(
     assert isinstance(shown.pop("data"), ImageFile)
     assert shown["channel_mode"] == "composite"
     assert shown["luts"] == {0: {"cmap": "blue"}, 1: {"cmap": "green"}}
+
+
+# ------------------------- edge cases (from review) -------------------------
+
+
+def _resolves(img: ImageFile) -> None:
+    resolve(ArrayDisplayModel(**img.display_kwargs()), img)
+
+
+def test_unique_dims(tmp_path: Path) -> None:
+    # tifffile calls unknown axes 'Q', so plain 4D arrays come back as 'QQYX'
+    data = np.arange(2 * 5 * 8 * 8, dtype=np.uint16).reshape(2, 5, 8, 8)
+    tifffile.imwrite(tmp_path / "plain.tif", data)
+    img = imread(tmp_path / "plain.tif")
+    assert img.dims == ("dim_0", "dim_1", "Y", "X")
+    assert img.isel({0: 1, 1: 4}).shape == (8, 8)
+    _resolves(img)
+
+
+def test_zarr_null_dims_and_root_arrays(tmp_path: Path) -> None:
+    ts = pytest.importorskip("tensorstore")
+    pytest.importorskip("yaozarrs")
+    data = np.arange(2 * 3 * 4 * 5, dtype=np.uint16).reshape(2, 3, 4, 5)
+    for name, driver, extra in [
+        ("null_dims.zarr", "zarr3", {"dimension_names": [None, None, "y", "x"]}),
+        ("v3_root.zarr", "zarr3", {"dimension_names": ["t", "c", "y", "x"]}),
+        ("v2_root", "zarr", {}),  # (no .zarr suffix, no dimension names)
+    ]:
+        spec = {
+            "driver": driver,
+            "kvstore": {"driver": "file", "path": str(tmp_path / name)},
+            "metadata": {"shape": data.shape, **extra},
+        }
+        if driver == "zarr3":
+            spec["metadata"]["data_type"] = "uint16"
+        else:
+            spec["metadata"]["dtype"] = "<u2"
+        ts.open(spec, create=True).result().write(data).result()
+        img = imread(tmp_path / name)
+        assert img.reader == "zarr"
+        np.testing.assert_array_equal(_read_all(img), data)
+        _resolves(img)
+    assert imread(tmp_path / "null_dims.zarr").dims == ("dim_0", "dim_1", "Y", "X")
+    assert imread(tmp_path / "v3_root.zarr").dims == ("T", "C", "Y", "X")
+
+
+def _ome_image(i: int, name: str, nz: int, fname: str, uid: str, px: float) -> str:
+    return (
+        f'<Image ID="Image:{i}" Name="{name}"><Pixels ID="Pixels:{i}" '
+        f'DimensionOrder="XYZCT" Type="uint16" SizeX="16" SizeY="8" SizeZ="{nz}" '
+        f'SizeC="1" SizeT="1" PhysicalSizeX="{px}" PhysicalSizeY="{px}">'
+        f'<Channel ID="Channel:{i}:0" Name="{name}_ch" SamplesPerPixel="1"/>'
+        f'<TiffData IFD="0" PlaneCount="{nz}"><UUID FileName="{fname}">{uid}</UUID>'
+        "</TiffData></Pixels></Image>"
+    )
+
+
+def _ome_xml(uid: str, *images: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><OME xmlns='
+        f'"http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="{uid}">'
+        + "".join(images)
+        + "</OME>"
+    )
+
+
+def _write_ome(path: Path, data: np.ndarray, xml: str) -> None:
+    with tifffile.TiffWriter(path) as tw:
+        for i, plane in enumerate(data):
+            tw.write(plane, description=xml if i == 0 else None, metadata=None)
+
+
+def test_multifile_ome_tiff(tmp_path: Path) -> None:
+    ua, ub, uc = "urn:uuid:a", "urn:uuid:b", "urn:uuid:c"
+    a = np.full((3, 8, 16), 100, np.uint16)
+    b = np.stack([np.full((8, 16), 7, np.uint16), np.full((8, 16), 9, np.uint16)])
+    images = (
+        _ome_image(0, "A", 3, "a.ome.tif", ua, 0.5),
+        _ome_image(1, "B", 2, "b.ome.tif", ub, 1.5),
+    )
+    _write_ome(tmp_path / "a.ome.tif", a, _ome_xml(ua, *images))
+    _write_ome(tmp_path / "b.ome.tif", b, _ome_xml(ub, *images))
+    # series 1 lives in b.ome.tif (it used to be memory-mapped from a.ome.tif)
+    img = imread(tmp_path / "a.ome.tif", series=1)
+    assert img.scales["X"] == 1.5
+    np.testing.assert_array_equal(_read_all(img), b)
+
+    # an image whose file is missing is skipped by tifffile: metadata must come
+    # from the right <Image>
+    missing = _ome_image(0, "gone", 1, "gone.ome.tif", "urn:uuid:x", 9.0)
+    present = _ome_image(1, "here", 3, "c.ome.tif", uc, 0.25)
+    _write_ome(tmp_path / "c.ome.tif", a, _ome_xml(uc, missing, present))
+    img = imread(tmp_path / "c.ome.tif")
+    assert img.scales["X"] == 0.25
+
+
+def test_binary_only_ome_tiff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><OME xmlns='
+        '"http://www.openmicroscopy.org/Schemas/OME/2016-06" UUID="urn:uuid:1">'
+        '<BinaryOnly MetadataFile="x.companion.ome" UUID="urn:uuid:2"/></OME>'
+    )
+    path = tmp_path / "binonly.ome.tif"
+    tifffile.imwrite(path, np.zeros((8, 8), np.uint8), description=xml, metadata=None)
+    monkeypatch.setitem(
+        __import__("ndv._io._dispatch")._io._dispatch.READERS,
+        "bioformats",
+        ("ndv._io._bioformats", "read", "not_a_real_package"),
+    )
+    with pytest.raises(ValueError, match="BinaryOnly"):  # -> falls back to BF
+        imread(path)
+
+
+def test_planar_rgb_tiff(tmp_path: Path) -> None:
+    rgb = np.random.default_rng(0).integers(0, 255, (3, 8, 16), dtype=np.uint8)
+    tifffile.imwrite(tmp_path / "planar.tif", rgb, photometric="rgb")
+    img = imread(tmp_path / "planar.tif")
+    assert img.dims == ("S", "Y", "X")
+    kw = img.display_kwargs()
+    assert kw.get("channel_axis") == "S" and kw.get("channel_mode") == "rgba"
+    _resolves(img)
+
+
+def test_tiff_resolution_in_cm(tmp_path: Path) -> None:
+    tifffile.imwrite(
+        tmp_path / "res.tif",
+        np.zeros((8, 8), np.uint16),
+        resolution=(50000, 50000),
+        resolutionunit="CENTIMETER",
+    )
+    assert imread(tmp_path / "res.tif").scales == pytest.approx({"X": 0.2, "Y": 0.2})
+    # inches are usually just "72 dpi", not a pixel size
+    tifffile.imwrite(
+        tmp_path / "dpi.tif", np.zeros((8, 8), np.uint16), resolution=(72, 72)
+    )
+    assert imread(tmp_path / "dpi.tif").scales == {}
+
+
+def test_gray_alpha_png(tmp_path: Path) -> None:
+    imagecodecs = pytest.importorskip("imagecodecs")
+    la = np.zeros((10, 12, 2), np.uint8)
+    imagecodecs.imwrite(tmp_path / "la.png", la)
+    assert imread(tmp_path / "la.png").dims == ("Y", "X", "S")
+
+
+def test_numpy_edge_cases(tmp_path: Path) -> None:
+    np.save(tmp_path / "line.npy", np.arange(5))
+    img = imread(tmp_path / "line.npy")
+    assert img.dims == ("Y", "X") and img.data.shape == (1, 5)
+    np.savez(tmp_path / "empty.npz")
+    with pytest.raises(ValueError, match=r"empty \.npz"):
+        imread(tmp_path / "empty.npz")
+    np.save(tmp_path / "complex.npy", np.zeros((4, 4), np.complex64))
+    with pytest.raises(ValueError, match="can't display data of type complex64"):
+        imread(tmp_path / "complex.npy")
+    # --level on a file without pyramid levels is an error, not silently ignored
+    with pytest.raises(SeriesError, match="level 1 out of range"):
+        imread(tmp_path / "line.npy", level=1)
+
+
+def test_same_color_channels_use_defaults() -> None:
+    white = [Channel("a", "#ffffff"), Channel("b", "#ffffff")]
+    img = ImageFile(np.zeros((2, 4, 4)), "CYX", channels=white)
+    assert [c.color for c in img.channels] == [None, None]
+    assert [c.name for c in img.channels] == ["a", "b"]
+    assert "luts" not in img.display_kwargs()
+
+
+def test_series_errors() -> None:
+    with pytest.raises(SeriesError):
+        check_series(3, 2)
+    with pytest.raises(ValueError, match="no images"):  # (so other readers are tried)
+        check_series(0, 0)
+
+
+def test_pick_level_byte_budget() -> None:
+    shapes = [(16000, 16000), (8000, 8000), (4000, 4000)]
+    assert pick_level(shapes, None)[0] == 0
+    # 6 uint16 channels shown at once: 16000² would be ~3 GB
+    assert pick_level(shapes, None, px_bytes=12)[0] == 1
 
 
 # --------------------- real files from other formats ---------------------
@@ -630,8 +812,9 @@ def test_dv(sample: Callable[[str], Path]) -> None:
     assert img.scales == pytest.approx({"X": 0.13262, "Y": 0.13262, "Z": 0.3}, rel=1e-4)
     assert [c.name for c in img.channels] == ["525 nm", "632 nm"]
     assert img.display_kwargs().get("current_index") == {"Z": 8}
-    with mrc.DVFile(path) as f:
-        np.testing.assert_array_equal(_read_all(img), f.asarray(squeeze=False))
+    with mrc.DVFile(path) as f:  # rows are stored bottom-up
+        expected = f.asarray(squeeze=False)[..., ::-1, :]
+        np.testing.assert_array_equal(_read_all(img), expected)
 
 
 @pytest.mark.skipif(
@@ -645,6 +828,9 @@ def test_bioformats(sample: Callable[[str], Path]) -> None:
     assert img.sizes() == {"T": 1, "C": 2, "Z": 17, "Y": 128, "X": 128}
     assert img.scales == pytest.approx({"X": 0.13262, "Y": 0.13262, "Z": 0.3}, rel=1e-4)
     assert img.isel({1: 1, 2: 3}).shape == (1, 128, 128)
+    # same orientation as the native (mrc) reader
+    dv = imread(sample("toxo.dv"))
+    np.testing.assert_array_equal(img.isel({1: 1, 2: 3})[0], dv.isel({0: 1, 2: 3})[0])
     assert [c.color for c in img.channels] == [None, None]  # file sets no Color
     # forcing bioformats on a format that has a native reader
     nd2 = imread(sample("ND2_dims_p4z5t3c2y32x32.nd2"), reader="bioformats")

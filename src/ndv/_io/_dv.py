@@ -25,10 +25,11 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
         # emission wavelength (nm) of each channel, 0 if unset
         waves = (hdr.wave1, hdr.wave2, hdr.wave3, hdr.wave4, hdr.wave5)
         channels = [
-            Channel(name=f"{w} nm" if w else None)
+            Channel(name=f"{w} nm" if w > 0 else None)
             for w in waves[: dv.sizes.get("C", 1)]
         ]
-        data = dv.data  # memory-mapped
+        # memory-mapped; rows are stored bottom-up (flipped, like Bio-Formats does)
+        data = dv.data[..., ::-1, :]
     except Exception:
         dv.close()
         raise

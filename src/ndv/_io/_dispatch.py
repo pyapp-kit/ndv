@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ndv._io._core import SeriesError
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -98,17 +100,25 @@ def imread(
             img = func(
                 uri if name == "ome-zarr" else Path(uri), series=series, level=level
             )
-        except (IndexError, FileNotFoundError):
+        except SeriesError:
             raise  # bad series/level: don't try other readers
         except Exception as e:
             logger.debug("Reader %r failed on %s", name, uri, exc_info=True)
             errors[name] = e
             continue
-        if errors:
-            failed = ", ".join(
-                f"{k} ({type(v).__name__}: {v})" for k, v in errors.items()
+        if level is not None and not -img.level_count <= level < img.level_count:
+            img.close()
+            n = img.level_count
+            raise SeriesError(f"level {level} out of range: file has {n} level(s)")
+        if failed := {
+            k: v for k, v in errors.items() if not isinstance(v, ImportError)
+        }:
+            msg = ", ".join(f"{k} ({_short(v)})" for k, v in failed.items())
+            logger.warning("Opened %s with %s after: %s", uri, name, msg)
+        elif errors:  # an optional reader isn't installed (e.g. python too old)
+            logger.debug(
+                "Opened %s with %s (%s not installed)", uri, name, ", ".join(errors)
             )
-            logger.warning("Opened %s with %s after: %s", uri, name, failed)
         return img
 
     raise ValueError(_error_message(uri, errors))
@@ -117,10 +127,8 @@ def imread(
 def _candidates(uri: str, is_url: bool) -> list[str]:
     from ndv._io._zarr import is_zarr
 
-    if is_zarr(uri):
+    if is_url or is_zarr(uri):  # (only zarr is supported for URLs)
         return ["ome-zarr"]
-    if is_url:
-        raise ValueError(f"Only (OME-)Zarr URLs are supported, got {uri!r}")
     suffix = Path(uri).suffix.lower()
     names = [_SUFFIXES[suffix]] if suffix in _SUFFIXES else []
     if suffix not in (".npy", ".npz"):
@@ -133,14 +141,22 @@ def _load_reader(name: str) -> Reader:
     try:
         importlib.import_module(package.replace("-", "_"))
     except ImportError as e:
-        raise ImportError(f"{package!r} is not installed. {_INSTALL_HINT}") from e
+        raise ImportError(f"{package!r} is not installed") from e
     return getattr(importlib.import_module(module), func)  # type: ignore[no-any-return]
+
+
+def _short(err: Exception) -> str:
+    """First line of an error (some libraries put long dumps in messages)."""
+    line = (str(err).strip().splitlines() or [""])[0]
+    return f"{type(err).__name__}: {line[:200]}"
 
 
 def _error_message(uri: str, errors: dict[str, Exception]) -> str:
     lines = [f"Could not read {uri}."]
+    if "://" in uri:
+        lines[0] += " (only OME-Zarr is supported for URLs)"
     for name, err in errors.items():
-        lines.append(f"  {name}: {type(err).__name__}: {err}")
+        lines.append(f"  {name}: {_short(err)}")
     if errors and all(isinstance(e, ImportError) for e in errors.values()):
         lines.append(_INSTALL_HINT)
     return "\n".join(lines)

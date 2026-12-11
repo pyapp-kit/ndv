@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import weakref
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
 
@@ -14,10 +15,12 @@ from ndv._io._core import (
     Channel,
     ImageFile,
     PlaneArray,
+    _close_quietly,
     check_series,
     normalize_color,
     ome_int_color,
     pick_level,
+    pixel_bytes,
     to_um,
 )
 
@@ -34,10 +37,14 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
 
     tf = tifffile.TiffFile(path)
     try:
+        if tf.is_ome and "<BinaryOnly" in (tf.ome_metadata or ""):
+            # the real metadata is in a companion file that tifffile can't use
+            raise ValueError("BinaryOnly OME-TIFF (metadata in a companion file)")
         series = check_series(series, len(tf.series))
         s = tf.series[series]
         yx = [_yx_shape(lvl) for lvl in s.levels]
-        level, n_levels = pick_level(yx, level)
+        px_bytes = pixel_bytes(s.axes, s.shape, s.dtype)
+        level, n_levels = pick_level(yx, level, px_bytes)
         lvl = s.levels[level]
         dims = tuple(lvl.axes)
         meta = _metadata(tf, series)
@@ -72,8 +79,9 @@ def _yx_shape(s: tifffile.TiffPageSeries) -> tuple[int, int]:
 def _lazy_data(tf: tifffile.TiffFile, s: tifffile.TiffPageSeries) -> Any:
     # uncompressed & contiguous: memory-map it (free to open, OS does the caching)
     if s.dataoffset is not None:
-        dtype = np.dtype(tf.byteorder + s.dtype.char)
-        return np.memmap(tf.filehandle.path, dtype, "r", s.dataoffset, s.shape)
+        owner = s.keyframe.parent  # (may be another file of a multi-file OME-TIFF)
+        dtype = np.dtype(owner.byteorder + s.dtype.char)
+        return np.memmap(owner.filehandle.path, dtype, "r", s.dataoffset, s.shape)
 
     # one TIFF page per plane: read pages on demand
     pages = s.pages
@@ -86,6 +94,10 @@ def _lazy_data(tf: tifffile.TiffFile, s: tifffile.TiffPageSeries) -> Any:
             page = pages[int(np.ravel_multi_index(idx, lead)) if idx else 0]
             if page is None:  # missing page (e.g. incomplete OME-TIFF)
                 return np.zeros(page_shape, s.dtype)
+            fh = page.parent.filehandle
+            if fh.closed:  # other files of a multi-file OME-TIFF: keep them open
+                fh.open()
+                weakref.finalize(tf, _close_quietly, fh.close)
             return np.asarray(page.asarray())
 
         return PlaneArray(s.shape, s.dtype, n_lead, read_frame)
@@ -98,7 +110,9 @@ def _metadata(tf: tifffile.TiffFile, series: int) -> dict:
     meta: dict[str, Any] = {"scales": {}, "channels": ()}
     try:
         if tf.is_ome and tf.ome_metadata:
-            _ome_metadata(tf.ome_metadata, series, meta)
+            _ome_metadata(
+                tf.ome_metadata, series, tf.series[series].name, len(tf.series), meta
+            )
         elif tf.is_imagej and tf.imagej_metadata:
             _imagej_metadata(tf, tf.imagej_metadata, meta)
         elif tf.is_lsm and tf.lsm_metadata:
@@ -108,18 +122,43 @@ def _metadata(tf: tifffile.TiffFile, series: int) -> dict:
                     meta["scales"][ax] = um
         elif tf.is_svs:
             desc = tf.pages.first.description
-            if m := re.search(r"MPP\s*=\s*([\d.]+)", desc):
+            m = re.search(r"MPP\s*=\s*([\d.]+)", desc)
+            if m and series == 0:  # (not the thumbnail, label, or macro images)
                 meta["scales"]["X"] = meta["scales"]["Y"] = float(m.group(1))
+        elif tf.is_metaseries:
+            info = (tf.metaseries_metadata or {}).get("PlaneInfo", {})
+            if info.get("spatial-calibration-state"):
+                unit = info.get("spatial-calibration-units", "um")
+                for ax in "XY":
+                    size = info.get(f"spatial-calibration-{ax.lower()}")
+                    if (um := to_um(size, unit)) is not None:
+                        meta["scales"][ax] = um
+        if "X" not in meta["scales"]:
+            # generic resolution tags, if in centimeters (inches are usually just
+            # a default "72 dpi" rather than a real pixel size)
+            kf = tf.series[series].keyframe
+            xres, yres = kf.resolution
+            if int(kf.resolutionunit) == 3 and xres > 0 and yres > 0:
+                meta["scales"]["X"] = 1e4 / xres
+                meta["scales"]["Y"] = 1e4 / yres
     except Exception as e:  # pragma: no cover
         logger.warning("Failed to parse TIFF metadata: %s", e)
     return meta
 
 
-def _ome_metadata(xml: str, series: int, meta: dict) -> None:
+def _ome_metadata(xml: str, series: int, name: str, n_series: int, meta: dict) -> None:
     root = ET.fromstring(xml)
     ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
     images = root.findall(f"{ns}Image")
-    if series >= len(images) or (pix := images[series].find(f"{ns}Pixels")) is None:
+    # tifffile skips images it can't read, so series index != image index
+    if len(images) == n_series:
+        image = images[series]
+    else:  # match by (unique) name, otherwise don't guess
+        named = [im for im in images if im.get("Name") == name]
+        if not name or len(named) != 1:
+            return
+        image = named[0]
+    if (pix := image.find(f"{ns}Pixels")) is None:
         return
     for ax in "XYZ":
         size = pix.get(f"PhysicalSize{ax}")
