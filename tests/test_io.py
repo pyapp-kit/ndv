@@ -10,8 +10,8 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from ndv.io import Channel, ImageFile, imread
-from ndv.io._core import (
+from ndv._io import Channel, ImageFile, imread
+from ndv._io._core import (
     PlaneArray,
     color_to_cmap,
     normalize_color,
@@ -453,16 +453,16 @@ def test_imread_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bad.write_bytes(b"not a tiff")
     # make Bio-Formats unavailable so we get a clean error with an install hint
     monkeypatch.setitem(
-        __import__("ndv.io._dispatch").io._dispatch.READERS,
+        __import__("ndv._io._dispatch")._io._dispatch.READERS,
         "bioformats",
-        ("ndv.io._bioformats", "read", "not_a_real_package"),
+        ("ndv._io._bioformats", "read", "not_a_real_package"),
     )
     with pytest.raises(ValueError, match=r"tifffile: .*\n.*bioformats: ImportError"):
         imread(bad)
 
 
 def test_imread_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from ndv.io import _dispatch
+    from ndv._io import _dispatch
 
     bad = tmp_path / "bad.tif"
     bad.write_bytes(b"not a tiff")
@@ -472,7 +472,7 @@ def test_imread_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def _fake_loader(results: dict[str, ImageFile]) -> Callable:
-    real = __import__("ndv.io._dispatch").io._dispatch._load_reader
+    real = __import__("ndv._io._dispatch")._io._dispatch._load_reader
 
     def load(name: str) -> Callable:
         if name in results:
@@ -488,7 +488,7 @@ def _fake_loader(results: dict[str, ImageFile]) -> Callable:
 def test_cli_info(
     tmp_path: Path, tczyx: np.ndarray, capsys: pytest.CaptureFixture
 ) -> None:
-    from ndv.cli import main
+    from ndv._cli import main
 
     path = tmp_path / "test.ome.tif"
     tifffile.imwrite(path, tczyx, ome=True, metadata=OME_META)
@@ -506,7 +506,7 @@ def test_cli_shows_viewer(
     tmp_path: Path, tczyx: np.ndarray, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import ndv
-    from ndv.cli import main
+    from ndv._cli import main
 
     shown: dict = {}
     monkeypatch.setattr(ndv, "imshow", lambda data, **kw: shown.update(kw, data=data))
@@ -610,7 +610,7 @@ def test_lif(sample: Callable[[str], Path]) -> None:
         np.testing.assert_array_equal(_read_all(img), lif.images[0].asarray())
 
     # duplicate descriptive names fall back to liffile's unique ones
-    with patch("ndv.io._lif._channel_names", return_value={"Gray": "X", "Green": "X"}):
+    with patch("ndv._io._lif._channel_names", return_value={"Gray": "X", "Green": "X"}):
         assert [c.name for c in imread(path).channels] == ["Ch0", "Ch1"]
 
     mosaic = imread(sample("XYS.lif"))
@@ -621,13 +621,26 @@ def test_lif(sample: Callable[[str], Path]) -> None:
         np.testing.assert_array_equal(_read_all(mosaic), lif.images[0].asarray())
 
 
+def test_dv(sample: Callable[[str], Path]) -> None:
+    mrc = pytest.importorskip("mrc")
+    path = sample("toxo.dv")
+    img = imread(path)
+    assert img.reader == "mrc"
+    assert img.sizes() == {"C": 2, "T": 1, "Z": 17, "Y": 128, "X": 128}
+    assert img.scales == pytest.approx({"X": 0.13262, "Y": 0.13262, "Z": 0.3}, rel=1e-4)
+    assert [c.name for c in img.channels] == ["525 nm", "632 nm"]
+    assert img.display_kwargs().get("current_index") == {"Z": 8}
+    with mrc.DVFile(path) as f:
+        np.testing.assert_array_equal(_read_all(img), f.asarray(squeeze=False))
+
+
 @pytest.mark.skipif(
     not os.getenv("NDV_TEST_BIOFORMATS"),
     reason="needs Java; set NDV_TEST_BIOFORMATS=1 to run",
 )
 def test_bioformats(sample: Callable[[str], Path]) -> None:
     pytest.importorskip("bffile")
-    img = imread(sample("toxo.dv"))
+    img = imread(sample("toxo.dv"), reader="bioformats")
     assert img.reader == "bioformats"
     assert img.sizes() == {"T": 1, "C": 2, "Z": 17, "Y": 128, "X": 128}
     assert img.scales == pytest.approx({"X": 0.13262, "Y": 0.13262, "Z": 0.3}, rel=1e-4)

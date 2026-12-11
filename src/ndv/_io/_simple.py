@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ndv.io._core import ImageFile, check_series
+from ndv._io._core import ImageFile, check_series
 
 if TYPE_CHECKING:
     from pathlib import Path

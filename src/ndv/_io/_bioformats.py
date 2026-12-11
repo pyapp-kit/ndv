@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ndv.io._core import (
+from ndv._io._core import (
     Channel,
     ImageFile,
     check_series,

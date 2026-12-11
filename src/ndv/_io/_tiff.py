@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ndv.io._core import (
+from ndv._io._core import (
     Channel,
     ImageFile,
     PlaneArray,

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ndv.io._core import ImageFile
+    from ndv._io._core import ImageFile
 
     Reader = Callable[..., ImageFile]
 
@@ -19,14 +19,15 @@ logger = logging.getLogger("ndv.io")
 
 # name -> (module, function, required package)
 READERS: dict[str, tuple[str, str, str]] = {
-    "ome-zarr": ("ndv.io._zarr", "read", "yaozarrs"),
-    "tifffile": ("ndv.io._tiff", "read", "tifffile"),
-    "nd2": ("ndv.io._nd2", "read", "nd2"),
-    "czifile": ("ndv.io._czi", "read", "czifile"),
-    "liffile": ("ndv.io._lif", "read", "liffile"),
-    "numpy": ("ndv.io._simple", "read_numpy", "numpy"),
-    "imagecodecs": ("ndv.io._simple", "read_image", "imagecodecs"),
-    "bioformats": ("ndv.io._bioformats", "read", "bffile"),
+    "ome-zarr": ("ndv._io._zarr", "read", "yaozarrs"),
+    "tifffile": ("ndv._io._tiff", "read", "tifffile"),
+    "nd2": ("ndv._io._nd2", "read", "nd2"),
+    "czifile": ("ndv._io._czi", "read", "czifile"),
+    "liffile": ("ndv._io._lif", "read", "liffile"),
+    "mrc": ("ndv._io._dv", "read", "mrc"),
+    "numpy": ("ndv._io._simple", "read_numpy", "numpy"),
+    "imagecodecs": ("ndv._io._simple", "read_image", "imagecodecs"),
+    "bioformats": ("ndv._io._bioformats", "read", "bffile"),
 }
 _SUFFIXES: dict[str, str] = {
     **dict.fromkeys(
@@ -37,6 +38,7 @@ _SUFFIXES: dict[str, str] = {
     ".nd2": "nd2",
     ".czi": "czifile",
     **dict.fromkeys((".lif", ".lof", ".xlif", ".xlef", ".xlcf"), "liffile"),
+    ".dv": "mrc",
     **dict.fromkeys((".npy", ".npz"), "numpy"),
     **dict.fromkeys((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"), "imagecodecs"),
     **dict.fromkeys((".jxl", ".jp2", ".avif"), "imagecodecs"),
@@ -67,7 +69,7 @@ def imread(
         Pyramid level (0 = full resolution).  By default, the highest resolution level
         whose planes are at most 16384 pixels per side is used.
     reader : str | None
-        Force a specific reader (one of `ndv.io.READERS`).
+        Force a specific reader (one of `ndv._io.READERS`).
 
     Returns
     -------
@@ -113,7 +115,7 @@ def imread(
 
 
 def _candidates(uri: str, is_url: bool) -> list[str]:
-    from ndv.io._zarr import is_zarr
+    from ndv._io._zarr import is_zarr
 
     if is_zarr(uri):
         return ["ome-zarr"]

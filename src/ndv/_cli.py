@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ndv.io import ImageFile
+    from ndv._io import ImageFile
 
 
 class _StderrHandler(logging.Handler):
@@ -21,7 +21,7 @@ class _StderrHandler(logging.Handler):
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    from ndv.io import READERS
+    from ndv._io import READERS
 
     parser = argparse.ArgumentParser(
         prog="ndv",
@@ -71,7 +71,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     logger.setLevel(logging.DEBUG if args.verbose else logging.INFO)
     if not any(isinstance(h, _StderrHandler) for h in logger.handlers):
         logger.addHandler(_StderrHandler())
-    from ndv.io import imread
+    from ndv._io import imread
 
     try:
         img = imread(

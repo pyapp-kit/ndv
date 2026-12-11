@@ -1,4 +1,4 @@
-"""Shared building blocks for the file readers in `ndv.io`."""
+"""Shared building blocks for the file readers in `ndv._io`."""
 
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ def _normalize_key(key: Any, shape: tuple[int, ...]) -> tuple[int | slice, ...]:
 class ImageFile(DataWrapper[Any]):
     """A lazily-read image from a file, with the metadata ndv cares about.
 
-    Returned by [`ndv.io.imread`][ndv.io.imread].  Dimension names are normalized to
+    Returned by `imread`.  Dimension names are normalized to
     `T`, `C`, `Z`, `Y`, `X` (and `S` for RGB samples) where known; spatial
     coordinates are in micrometers.
     """
