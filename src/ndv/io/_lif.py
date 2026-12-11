@@ -10,6 +10,7 @@ from ndv.io._core import Channel, ImageFile, PlaneArray, check_series, to_um
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from xml.etree import ElementTree as ET
 
 
 _LUT_COLORS = {
@@ -22,6 +23,19 @@ _LUT_COLORS = {
     "magenta": "#ff00ff",
     "yellow": "#ffff00",
 }
+
+
+def _channel_names(xml: ET.Element) -> dict[str, str]:
+    """Map LUT name -> descriptive channel name for widefield images.
+
+    Same convention as bioio-lif: 'LUT--ContrastingMethod--FluoCube'.
+    """
+    names: dict[str, str] = {}
+    for el in xml.iter("WideFieldChannelInfo"):
+        if lut := el.get("LUT"):
+            keys = ("LUT", "ContrastingMethodName", "FluoCubeName")
+            names.setdefault(lut, "--".join(el.get(k, "") for k in keys))
+    return names
 
 
 def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
@@ -45,14 +59,22 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
         for ax in "XYZ":
             if ax in coords and len(c := coords[ax]) > 1:
                 scales[ax] = to_um(abs(float(c[1] - c[0])), "m")
-        names = [str(x) for x in coords.get("C", [])]
-        channels = []
-        bits = None
-        for i, el in enumerate(img.xml_element.iter("ChannelDescription")):
-            lut = el.get("LUTName", "").lower()
-            name = names[i] if i < len(names) else None
-            channels.append(Channel(name=name, color=_LUT_COLORS.get(lut)))
-            bits = bits or int(el.get("Resolution", 0)) or None
+        descs = list(img.xml_element.iter("ChannelDescription"))
+        luts = [el.get("LUTName", "") for el in descs]
+        wf_names = _channel_names(img.xml_element)
+        names = [wf_names.get(lut, lut) for lut in luts]
+        if not all(names) or len(set(names)) < len(names):  # need unique names
+            names = [str(x) for x in coords.get("C", [])]
+        channels = [
+            Channel(
+                name=names[i] if i < len(names) else None,
+                color=_LUT_COLORS.get(lut.lower()),
+            )
+            for i, lut in enumerate(luts)
+        ]
+        bits = (
+            next((int(r) for el in descs if (r := el.get("Resolution"))), None) or None
+        )
     except Exception:
         lif.close()
         raise

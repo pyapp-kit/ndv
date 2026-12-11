@@ -41,8 +41,14 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
                 unit = getattr(pix, f"physical_size_{ax.lower()}_unit", None)
                 if (um := to_um(size, unit)) is not None:
                     scales[ax] = um
+            # (ome_types fills in white when the file sets no Color)
             channels = [
-                Channel(name=ch.name, color=normalize_color(ch.color))
+                Channel(
+                    name=ch.name,
+                    color=normalize_color(ch.color)
+                    if "color" in ch.model_fields_set
+                    else None,
+                )
                 for ch in pix.channels
             ]
             bits = pix.significant_bits or bits

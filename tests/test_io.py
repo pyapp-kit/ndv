@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -603,9 +604,21 @@ def test_lif(sample: Callable[[str], Path]) -> None:
     assert img.dims == tuple("TCYX")
     assert img.scales["X"] == pytest.approx(0.339149, rel=1e-4)
     assert [c.color for c in img.channels] == ["#ffffff", "#00ff00"]
+    assert [c.name for c in img.channels] == ["Gray--TL-PH--EMP_BF", "Green--FLUO--GFP"]
     assert img.significant_bits == 12
     with liffile.LifFile(path) as lif:
         np.testing.assert_array_equal(_read_all(img), lif.images[0].asarray())
+
+    # duplicate descriptive names fall back to liffile's unique ones
+    with patch("ndv.io._lif._channel_names", return_value={"Gray": "X", "Green": "X"}):
+        assert [c.name for c in imread(path).channels] == ["Ch0", "Ch1"]
+
+    mosaic = imread(sample("XYS.lif"))
+    assert mosaic.sizes() == {"M": 4, "Y": 1200, "X": 1600}
+    assert mosaic.scales["X"] == pytest.approx(1.023809, rel=1e-4)
+    assert not mosaic.channels
+    with liffile.LifFile(mosaic.path) as lif:
+        np.testing.assert_array_equal(_read_all(mosaic), lif.images[0].asarray())
 
 
 @pytest.mark.skipif(
@@ -619,6 +632,7 @@ def test_bioformats(sample: Callable[[str], Path]) -> None:
     assert img.sizes() == {"T": 1, "C": 2, "Z": 17, "Y": 128, "X": 128}
     assert img.scales == pytest.approx({"X": 0.13262, "Y": 0.13262, "Z": 0.3}, rel=1e-4)
     assert img.isel({1: 1, 2: 3}).shape == (1, 128, 128)
+    assert [c.color for c in img.channels] == [None, None]  # file sets no Color
     # forcing bioformats on a format that has a native reader
     nd2 = imread(sample("ND2_dims_p4z5t3c2y32x32.nd2"), reader="bioformats")
     assert nd2.series_count == 4

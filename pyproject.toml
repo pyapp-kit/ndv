@@ -72,8 +72,9 @@ io = [
     "tifffile >=2024.9.20",
     "imagecodecs >=2025.3.30",
     "nd2 >=0.10.0",
-    "czifile >=2026.4.30; python_version >= '3.12'",
-    "liffile >=2026.4.11; python_version >= '3.12'",
+    # unstable APIs: capped at the last tested release (see io-canary workflow)
+    "czifile >=2026.4.30,<=2026.11.26; python_version >= '3.12'",
+    "liffile >=2026.4.11,<=2026.11.12; python_version >= '3.12'",
     "yaozarrs >=0.5.0; python_version >= '3.11'",
     "fsspec[http] >=2024.6.0",
     "tensorstore >=0.1.71",
