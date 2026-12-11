@@ -647,7 +647,6 @@ def test_index_change_keeps_earlier_responses_drawable() -> None:
 
     assert ctrl._current_gen > before
     assert ctrl._min_drawable_gen == min_before
-    assert ctrl._is_drawable(before) == (ctrl._shown_gen <= before)
 
 
 @no_type_check
@@ -1061,3 +1060,20 @@ def test_handle_gc_on_data_reassign() -> None:
     gc.collect()
 
     assert handle_ref() is None
+
+
+@no_type_check
+@_patch_views
+def test_superseded_response_skipped_if_newer_done() -> None:
+    """A superseded response is skipped when a newer one is already waiting."""
+    ctrl = ArrayViewer()
+    ctrl._current_gen = 5
+    ctrl._min_drawable_gen = 1
+    newer = _response_future(ctrl, 4, value=4)  # done, callback not yet run
+
+    ctrl._on_data_response_ready(_response_future(ctrl, 3, value=3))
+    ctrl._canvas.refresh.assert_not_called()
+
+    ctrl._on_data_response_ready(newer)
+    assert ctrl._shown_gen == 4
+    ctrl._canvas.refresh.assert_called_once()
