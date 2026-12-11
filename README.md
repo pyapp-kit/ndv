@@ -38,7 +38,7 @@ ndv.run_app()
 With the `io` extra, the `ndv` command opens most microscopy files directly:
 
 ```sh
-uvx --from "ndv[qt,io]" ndv path/to/file.czi
+uvx "ndv[qt,io]" path/to/file.czi
 ```
 
 Data is read lazily (only the planes you look at), and channel names, colors
