@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.14"]
         gui: [pyside, pyqt, jupyter, wxpython]
         canvas: [vispy, pygfx]
@@ -43,30 +43,37 @@ jobs:
           # wxpython does not build wheels for ubuntu
           - os: ubuntu-latest
             gui: wxpython
-          - os: macos-latest
-            gui: wxpython
-            python-version: "3.11"
-          # FIXME: Prone to segfaults
-          - os: macos-latest
-            gui: pyside
-            canvas: vispy
-          # FIXME: Prone to segfaults
-          - os: macos-latest
-            gui: pyqt
-            canvas: vispy
 
         include:
-          # Check macos+vispy
-          - os: macos-15
+          # macOS runners are scarce: cover each gui/canvas pair once,
+          # alternating python versions, rather than the full grid.
+          - os: macos-latest
             python-version: "3.14"
-            gui: pyside
+            gui: jupyter
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.11"
+            gui: jupyter
             canvas: vispy
-          - os: macos-15
+          - os: macos-latest
             python-version: "3.14"
             gui: pyqt
-            canvas: vispy
-          - os: macos-15
+            canvas: pygfx
+          - os: macos-latest
             python-version: "3.11"
+            gui: pyside
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.14"
+            gui: wxpython
+            canvas: pygfx
+          - os: macos-latest
+            python-version: "3.14"
+            gui: wxpython
+            canvas: vispy
+          # Qt + vispy is prone to segfaults on macos-latest, so use macos-15
+          - os: macos-15
+            python-version: "3.14"
             gui: pyside
             canvas: vispy
           - os: macos-15
