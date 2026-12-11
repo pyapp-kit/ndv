@@ -815,7 +815,12 @@ class ArrayViewer:
             return True
         # superseded: draw only if nothing but the index changed since, and it is
         # not older than what is already on screen
-        return 0 <= gen and self._min_drawable_gen <= gen and self._shown_gen <= gen
+        # and no newer response is already waiting to be drawn
+        if gen < max(self._min_drawable_gen, self._shown_gen):
+            return False
+        return not any(
+            g > gen and f.done() and not f.cancelled() for f, g in self._futures.items()
+        )
 
     @_app.ensure_main_thread
     def _on_data_response_ready(self, future: Future[DataResponse]) -> None:
