@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypedDict, cast
 
 import numpy as np
@@ -179,7 +179,7 @@ DEFAULT_AXIS_KWARGS: AxisWidgetKwargs = {
 }
 
 
-class Component(str, Enum):
+class Component(StrEnum):
     PAD_LEFT = "pad_left"
     PAD_RIGHT = "pad_right"
     PAD_BOTTOM = "pad_bottom"
@@ -192,9 +192,6 @@ class Component(str, Enum):
     XAXIS = "xaxis"
     XLABEL = "xlabel"
     YLABEL = "ylabel"
-
-    def __str__(self) -> str:
-        return self.value
 
 
 class PlotWidget(scene.Widget):

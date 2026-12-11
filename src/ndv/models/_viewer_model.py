@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 import cmap
@@ -30,15 +30,11 @@ if TYPE_CHECKING:
         show_progress_spinner: bool
 
 
-class InteractionMode(str, Enum):
+class InteractionMode(StrEnum):
     """An enum defining graphical interaction mechanisms with an array Viewer."""
 
     PAN_ZOOM = "pan_zoom"
     CREATE_ROI = "create_roi"
-
-    def __str__(self) -> str:
-        """Return the string representation of the enum value."""
-        return self.value
 
 
 def _default_luts() -> "list[cmap.Colormap]":
