@@ -185,7 +185,7 @@ def test_image_file_rgb_and_many_channels() -> None:
     assert resolve(ArrayDisplayModel(**kw), rgb).visible_axes == (1, 2)
 
     many = ImageFile(np.zeros((12, 8, 8), np.uint8), "CYX")
-    assert many.display_kwargs()["channel_mode"] == "color"
+    assert many.display_kwargs().get("channel_mode") == "color"
     single = ImageFile(np.zeros((8, 8), np.uint8), "YX")
     assert single.display_kwargs() == {"visible_axes": ("Y", "X")}
 
@@ -325,7 +325,7 @@ def test_rgb_tiff(tmp_path: Path) -> None:
     tifffile.imwrite(tmp_path / "rgb.tif", data, photometric="rgb")
     img = imread(tmp_path / "rgb.tif")
     assert img.dims == ("Y", "X", "S")
-    assert img.display_kwargs()["channel_mode"] == "rgba"
+    assert img.display_kwargs().get("channel_mode") == "rgba"
 
 
 # ------------------------------ zarr ------------------------------
@@ -374,7 +374,7 @@ def test_ome_zarr(tmp_path: Path) -> None:
     assert [c.name for c in img.channels] == ["a", "b"]
     assert img.channels[0].clims == (5, 50)
     assert img.channels[1].visible is False
-    assert img.display_kwargs()["current_index"] == {"Z": 1}
+    assert img.display_kwargs().get("current_index") == {"Z": 1}
     np.testing.assert_array_equal(_read_all(img), data)
     np.testing.assert_array_equal(img.isel({0: 1, 1: 2}), data[1, 2])
 
@@ -572,7 +572,7 @@ def test_nd2(sample: Callable[[str], Path]) -> None:
 
     rgb = imread(sample("ND2_dims_rgb.nd2"))
     assert rgb.dims[-1] == "S"
-    assert rgb.display_kwargs()["channel_mode"] == "rgba"
+    assert rgb.display_kwargs().get("channel_mode") == "rgba"
 
 
 def test_czi(sample: Callable[[str], Path]) -> None:
