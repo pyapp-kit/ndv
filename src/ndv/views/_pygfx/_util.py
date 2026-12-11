@@ -1,3 +1,4 @@
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -58,6 +59,18 @@ def rendercanvas_class() -> "type[BaseRenderCanvas]":
 
             def _rc_close(self) -> None:
                 # Guard against accessing self.Parent on a deleted C++ object
+                try:
+                    being_deleted = self.IsBeingDeleted()
+                except RuntimeError:
+                    being_deleted = True
+                if being_deleted:
+                    # wx is already destroying this window (e.g. its parent frame
+                    # is being deleted, which also happens at interpreter exit).
+                    # rendercanvas would call Destroy() again from its
+                    # EVT_WINDOW_DESTROY handler: a double delete -> segfault.
+                    with suppress(RuntimeError):
+                        self._resize_timer.Stop()
+                    return
                 try:
                     super()._rc_close()
                 except RuntimeError:
