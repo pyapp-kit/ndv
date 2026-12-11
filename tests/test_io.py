@@ -698,6 +698,30 @@ def test_pick_level_byte_budget() -> None:
     assert pick_level(shapes, None)[0] == 0
     # 6 uint16 channels shown at once: 16000² would be ~3 GB
     assert pick_level(shapes, None, px_bytes=12)[0] == 1
+    # chunks that are 128 planes thick: every plane read pulls in 128 planes
+    assert pick_level(shapes, None, px_bytes=[128] * 3)[0] == 2
+    assert pick_level(shapes, None, max_bytes=2**26)[0] == 1  # (remote budget)
+
+
+def test_chunk_depth() -> None:
+    pytest.importorskip("yaozarrs")
+    from types import SimpleNamespace
+
+    from ndv._io._zarr import _chunk_depth
+
+    dims = ["T", "C", "Z", "Y", "X"]
+    v2 = SimpleNamespace(chunks=[1, 2, 64, 64, 64])
+    arr = SimpleNamespace(metadata=v2, shape=(5, 2, 100, 512, 512))
+    assert _chunk_depth(dims, arr) == 64
+    grid = {"name": "regular", "configuration": {"chunk_shape": [2, 1, 16, 256, 256]}}
+    shard = {
+        "name": "sharding_indexed",
+        "configuration": {"chunk_shape": [1, 1, 8, 32, 32]},
+    }
+    v3 = SimpleNamespace(chunks=None, chunk_grid=grid, codecs=[])
+    assert _chunk_depth(dims, SimpleNamespace(metadata=v3, shape=arr.shape)) == 32
+    v3.codecs = [shard]  # (reads go by the inner chunks of a shard)
+    assert _chunk_depth(dims, SimpleNamespace(metadata=v3, shape=arr.shape)) == 8
 
 
 # --------------------- real files from other formats ---------------------

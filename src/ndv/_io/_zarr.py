@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ndv._io._core import (
+    MAX_AUTO_PLANE_BYTES,
+    MAX_REMOTE_PLANE_BYTES,
     Channel,
     ImageFile,
     check_series,
@@ -53,7 +55,7 @@ def read(path: str, *, series: int = 0, level: int | None = None) -> ImageFile:
     elif type(node).__name__ == "ZarrArray":
         dims = node.dimension_names or [None] * node.ndim
         kwargs = {"reader": "zarr"}
-        store = node.to_tensorstore()
+        store = _to_tensorstore(node)
         dims = [_dim_name(d) for d in dims]
     else:
         store, image_dims, kwargs = _read_image(node, level)
@@ -62,6 +64,45 @@ def read(path: str, *, series: int = 0, level: int | None = None) -> ImageFile:
     return ImageFile(
         store, dims, path=path, series=series, series_count=len(nodes), **kwargs
     )
+
+
+def _to_tensorstore(arr: Any) -> Any:
+    """Open a yaozarrs array with tensorstore (anonymously first, for S3)."""
+    store_path = str(arr.store_path or "")
+    if store_path.startswith("s3://"):
+        import tensorstore as ts
+
+        # (much faster than searching for credentials, and enough for public data)
+        kvstore = ts.KvStore.Spec(store_path.rstrip("/") + "/").to_json()
+        kvstore["aws_credentials"] = {"type": "anonymous"}
+        driver = "zarr3" if arr.zarr_format == 3 else "zarr"
+        try:
+            return ts.open({"driver": driver, "kvstore": kvstore}, read=True).result()
+        except Exception:
+            pass  # private bucket: use the default credentials
+    return arr.to_tensorstore()
+
+
+def _chunk_depth(dims: list[str], arr: Any) -> int:
+    """Number of planes read along with each displayed plane (chunk thickness)."""
+    md = arr.metadata
+    chunks = getattr(md, "chunks", None)  # zarr v2
+    if chunks is None:  # zarr v3: inner chunks of a shard, or the regular grid
+        codecs = getattr(md, "codecs", None) or []
+        sharding = [c for c in codecs if _get_key(c, "name") == "sharding_indexed"]
+        conf = _get_key(sharding[0] if sharding else md.chunk_grid, "configuration")
+        chunks = _get_key(conf or {}, "chunk_shape")
+    if not chunks or len(chunks) != len(dims):
+        return 1
+    depth = 1
+    for dim, chunk, size in zip(dims, chunks, arr.shape, strict=True):
+        if dim not in ("Y", "X", "C", "S"):  # (C/S are counted in pixel_bytes)
+            depth *= max(1, min(int(chunk), int(size)))
+    return depth
+
+
+def _get_key(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
 
 def _open_array(path: str) -> tuple[Any, list[str | None]]:
@@ -86,11 +127,19 @@ def _read_image(group: ZarrGroup, level: int | None) -> tuple[Any, list[str], di
     axes = ms.axes if hasattr(ms, "axes") else ms.coordinateSystems[-1].axes
     dims = [_dim_name(ax) or f"dim_{i}" for i, ax in enumerate(axes)]
 
+    group.prefetch_children([ds.path for ds in ms.datasets])  # (in parallel)
     arrays = [_get(group, ds.path) for ds in ms.datasets]
     yx = [_yx(dims, a.shape) for a in arrays]
-    px_bytes = pixel_bytes(dims, arrays[0].shape, arrays[0].dtype)
-    level, n_levels = pick_level(yx, level, px_bytes)
-    store = arrays[level].to_tensorstore()
+    # bytes actually read per displayed pixel, including whole chunks along Z etc.
+    px_bytes = [
+        pixel_bytes(dims, a.shape, a.dtype) * _chunk_depth(dims, a) for a in arrays
+    ]
+    remote = "://" in str(group.store_path) and not str(group.store_path).startswith(
+        "file:"
+    )
+    max_bytes = MAX_REMOTE_PLANE_BYTES if remote else MAX_AUTO_PLANE_BYTES
+    level, n_levels = pick_level(yx, level, px_bytes, max_bytes)
+    store = _to_tensorstore(arrays[level])
 
     scales: dict[str, float] = {}
     if scale := _find_scale(ms.datasets[level].coordinateTransformations):

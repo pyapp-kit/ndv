@@ -76,8 +76,7 @@ io = [
     # unstable APIs: capped at the last tested release (see io-canary workflow)
     "czifile >=2026.4.30,<=2026.11.26; python_version >= '3.12'",
     "liffile >=2026.4.11,<=2026.11.12; python_version >= '3.12'",
-    "yaozarrs >=0.5.0; python_version >= '3.11'",
-    "fsspec[http] >=2024.6.0",
+    "yaozarrs[io] >=0.5.0; python_version >= '3.11'",
     "tensorstore >=0.1.71",
     "bffile >=0.1.1",
 ]

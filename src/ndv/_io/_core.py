@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 MAX_AUTO_PLANE_SIZE = 16384
 # ... and that needs at most this many bytes for the planes shown at once
 MAX_AUTO_PLANE_BYTES = 2**30
+# (much less for remote stores, where every byte is a download)
+MAX_REMOTE_PLANE_BYTES = 2**26
 # Above this many channels, show one channel at a time ("color" mode) by default.
 MAX_COMPOSITE_CHANNELS = 8
 
@@ -398,20 +400,23 @@ def pixel_bytes(dims: Sequence[str], shape: Sequence[int], dtype: Any) -> int:
 
 
 def pick_level(
-    plane_shapes: Sequence[tuple[int, int]], level: int | None, px_bytes: int = 1
+    plane_shapes: Sequence[tuple[int, int]],
+    level: int | None,
+    px_bytes: int | Sequence[int] = 1,
+    max_bytes: int = MAX_AUTO_PLANE_BYTES,
 ) -> tuple[int, int]:
     """Return `(level, n_levels)`, choosing a level automatically if None.
 
     The automatic choice is the highest resolution level whose (Y, X) planes fit
-    within `MAX_AUTO_PLANE_SIZE` and `MAX_AUTO_PLANE_BYTES` (`px_bytes` is the
-    number of bytes per pixel that are displayed at once).
+    within `MAX_AUTO_PLANE_SIZE` and `max_bytes`.  `px_bytes` is the number of
+    bytes read per displayed pixel (for all levels, or one value per level).
     """
     n = len(plane_shapes)
     if level is None:
-        for i, (y, x) in enumerate(plane_shapes):
-            if max(y, x) <= MAX_AUTO_PLANE_SIZE and y * x * px_bytes <= (
-                MAX_AUTO_PLANE_BYTES
-            ):
+        per_level = [px_bytes] * n if isinstance(px_bytes, int) else px_bytes
+        sizes = zip(plane_shapes, per_level, strict=True)
+        for i, ((y, x), nbytes) in enumerate(sizes):
+            if max(y, x) <= MAX_AUTO_PLANE_SIZE and y * x * nbytes <= max_bytes:
                 return i, n
         return n - 1, n
     if not -n <= level < n:
