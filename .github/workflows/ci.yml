@@ -118,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.13"]
+        python-version: ["3.11", "3.14"]
         gui: [pyqt, jupyter]
         canvas: [vispy, pygfx]
     steps:
