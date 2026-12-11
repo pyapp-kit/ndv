@@ -80,7 +80,7 @@ back the full env)
 Use `UV_PYTHON` or `-p` to specify a different python version.
 
 ```bash
-uv run -p 3.10 --exact --no-dev --extra=pygfx --group=pyqt pytest
+uv run -p 3.11 --exact --no-dev --extra=pygfx --group=pyqt pytest
 ```
 
 ### Testing with minimum dependency versions
