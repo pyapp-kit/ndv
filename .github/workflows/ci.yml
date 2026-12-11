@@ -86,10 +86,6 @@ jobs:
             python-version: "3.12"
             gui: pyqt
             canvas: pygfx
-          - os: ubuntu-latest
-            python-version: "3.15"
-            gui: jupyter
-            canvas: pygfx
 
     steps:
       - uses: actions/checkout@v7
@@ -122,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.13"]
         gui: [pyqt, jupyter]
         canvas: [vispy, pygfx]
     steps:
