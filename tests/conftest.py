@@ -93,7 +93,7 @@ def _catch_qt_leaks(request: FixtureRequest, qapp: QApplication) -> Iterator[Non
         yield
         return
 
-    nbefore = len(qapp.topLevelWidgets())
+    nbefore = len(_top_level_widgets(qapp))
     failures_before = request.session.testsfailed
     yield
     # if the test failed, don't worry about checking widgets
@@ -116,7 +116,7 @@ def _catch_qt_leaks(request: FixtureRequest, qapp: QApplication) -> Iterator[Non
         pass
 
     # This is a known widget that is not cleaned up properly
-    remaining = [w for w in qapp.topLevelWidgets() if not isinstance(w, tuple(allow))]
+    remaining = [w for w in _top_level_widgets(qapp) if not isinstance(w, tuple(allow))]
     if len(remaining) > nbefore:
         test_node = request.node
 
@@ -138,3 +138,12 @@ def _catch_qt_leaks(request: FixtureRequest, qapp: QApplication) -> Iterator[Non
                 msg += f"\n  -   {ref}, {id(ref):#x}"
 
         raise AssertionError(msg)
+
+
+def _top_level_widgets(qapp: QApplication) -> list:
+    from qtpy.QtCore import QEvent
+
+    # Qt objects released off the main thread (e.g. by the cyclic GC running in a
+    # worker thread) are deleted with `deleteLater`, which needs the event loop.
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return qapp.topLevelWidgets()
