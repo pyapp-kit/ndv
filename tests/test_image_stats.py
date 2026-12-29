@@ -112,8 +112,26 @@ def test_minmax(dtype: np.dtype, need_histogram: bool) -> None:
             1.0,
             None,
         ),
+        (
+            np.array([100, 150, 200], dtype=np.uint16),
+            ClimsPercentile(min_percentile=0, max_percentile=100),
+            0,
+            None,
+        ),
+        (
+            np.array([-5, -1, 0, 3], dtype=np.int16),
+            ClimsPercentile(min_percentile=0, max_percentile=100),
+            0,
+            None,
+        ),
     ],
-    ids=["uint16-12bit", "float32", "int16-negative"],
+    ids=[
+        "uint16-12bit",
+        "float32",
+        "int16-negative",
+        "uint16-full-range",
+        "int16-full-range",
+    ],
 )
 def test_percentile(
     data: np.ndarray,
