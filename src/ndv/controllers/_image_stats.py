@@ -204,8 +204,12 @@ def _percentile_from_counts(
     if total == 0:
         return _EMPTY
     centers = (bin_edges[:-1] + bin_edges[1:]) * 0.5
-    lo_idx = min(np.searchsorted(cdf, total * lo / 100.0), len(centers) - 1)
-    hi_idx = min(np.searchsorted(cdf, total * hi / 100.0), len(centers) - 1)
+    # look for at least one count, otherwise the 0th percentile lands on the
+    # first bin (the dtype minimum) even when that bin is empty
+    lo_count = max(total * lo / 100.0, 1)
+    hi_count = max(total * hi / 100.0, 1)
+    lo_idx = min(np.searchsorted(cdf, lo_count), len(centers) - 1)
+    hi_idx = min(np.searchsorted(cdf, hi_count), len(centers) - 1)
     return (float(centers[lo_idx]), float(centers[hi_idx]))
 
 
