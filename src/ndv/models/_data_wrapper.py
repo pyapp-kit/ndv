@@ -476,6 +476,9 @@ class TensorstoreWrapper(DataWrapper["ts.TensorStore"]):
             self._data = self.data[ts.d[:].label[self._dims]]
         else:
             self._dims = tuple(range(len(self._data.domain)))
+        # slicing a TensorStore keeps the original indices (`store[10:20]` starts at
+        # index 10), but `isel` receives indices that start at 0
+        self._data = self._data[ts.d[:].translate_to[0]]
         self._coords: Mapping[Hashable, Sequence] = {
             i: range(s)
             for i, s in zip(self._dims, self._data.domain.shape, strict=False)
