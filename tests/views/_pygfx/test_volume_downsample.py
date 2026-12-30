@@ -7,7 +7,7 @@ import pygfx
 import pytest
 
 from ndv.models._viewer_model import ArrayViewerModel
-from ndv.views._pygfx._array_canvas import GfxArrayCanvas
+from ndv.views._pygfx._array_canvas import GfxArrayCanvas, _downcast_and_downsample
 
 PATCH_TARGET = "ndv.views._pygfx._array_canvas._get_max_texture_sizes"
 
@@ -147,3 +147,23 @@ def test_set_data_with_different_shape() -> None:
     assert handle.data().shape == (50, 50, 50)
 
     canvas.close()
+
+
+def test_downsampled_texture_data_does_not_reference_source() -> None:
+    """Strided data must not keep the full-resolution source array alive."""
+    data = np.zeros((10, 100, 100), dtype=np.float32)
+    with patch(PATCH_TARGET, return_value=(None, 64)):
+        out, factors = _downcast_and_downsample(data, three_d=True)
+    assert factors == (1, 2, 2)
+    assert out.shape == (10, 50, 50)
+    assert out.base is None
+    assert not np.shares_memory(out, data)
+
+
+def test_copy_flag_applies_when_data_is_not_downsampled() -> None:
+    data = np.zeros((10, 50, 50), dtype=np.float32)
+    with patch(PATCH_TARGET, return_value=(None, 64)):
+        copied, _ = _downcast_and_downsample(data, three_d=True)
+        shared, _ = _downcast_and_downsample(data, three_d=True, copy=False)
+    assert not np.shares_memory(copied, data)
+    assert shared is data

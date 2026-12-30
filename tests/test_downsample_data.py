@@ -48,11 +48,14 @@ def test_4d_input() -> None:
     assert result.shape == (10, 50, 40, 3)
 
 
-def test_returns_view_not_copy() -> None:
-    """Downsampled result should be a view (no memory copy)."""
-    data = np.ones((100, 100), dtype=np.float32)
+def test_downsampled_result_does_not_reference_source() -> None:
+    """Downsampled result owns its (reduced) memory, so the source can be freed."""
+    data = np.arange(100 * 100, dtype=np.float32).reshape(100, 100)
     result, _ = downsample_data(data, 64)
-    assert result.base is data
+    assert result.base is None
+    assert result.flags.c_contiguous
+    assert not np.shares_memory(result, data)
+    np.testing.assert_array_equal(result, data[::2, ::2])
 
 
 def test_max_size_1() -> None:
@@ -60,3 +63,4 @@ def test_max_size_1() -> None:
     result, factors = downsample_data(data, 1)
     assert factors == (5, 3)
     assert result.shape == (1, 1)
+    assert result.base is None  # still a copy, though (1, 1) is already contiguous

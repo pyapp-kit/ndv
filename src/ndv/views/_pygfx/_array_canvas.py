@@ -803,12 +803,12 @@ def _downcast_and_downsample(
 ) -> tuple[T, tuple[int, ...]]:
     downsample_factors: tuple[int, ...] = ()
     if data is not None:
-        if copy:
-            # pygfx uses a view of the data without copy, so if we don't
-            # copy it here, the original data will be modified when the
-            # texture changes.
-            data = data.copy()
         maxd = _get_max_texture_sizes()[1 if three_d else 0]
         if maxd is not None:
             data, downsample_factors = downsample_data(data, maxd, warn=warn)  # type: ignore[assignment]
+        # pygfx uses a view of the data without copy, so if we don't copy it here,
+        # the original data will be modified when the texture changes. Strided data
+        # is already a fresh copy of the reduced array.
+        if copy and not any(f > 1 for f in downsample_factors):
+            data = data.copy()
     return data, downsample_factors  # pyright: ignore[reportReturnType]
