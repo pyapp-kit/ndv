@@ -172,9 +172,39 @@ jobs:
           path: ./.coverage*
           include-hidden-files: true
 
+  test-io:
+    name: io py${{ matrix.python-version }} ${{ matrix.resolution }}
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.14"]
+        resolution: ["highest"]
+        include:
+          - python-version: "3.12"
+            resolution: "lowest-direct"
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Test
+        run: uv run --exact --no-dev --resolution=${{ matrix.resolution }} --extra=io --group=test coverage run -p -m pytest tests/test_io.py --color=yes
+        env:
+          NDV_TEST_BIOFORMATS: 1
+      - name: Upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: covreport-py${{ matrix.python-version }}-io-${{ matrix.resolution }}
+          path: ./.coverage*
+          include-hidden-files: true
+
   upload_coverage:
     if: always()
-    needs: [test, test-array-libs]
+    needs: [test, test-array-libs, test-io]
     uses: pyapp-kit/workflows/.github/workflows/upload-coverage.yml@v2
     secrets:
       codecov_token: ${{ secrets.CODECOV_TOKEN }}

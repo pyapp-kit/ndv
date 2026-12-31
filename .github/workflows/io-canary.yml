@@ -1,0 +1,21 @@
+# czifile and liffile are capped in pyproject.toml because their APIs change often.
+# This runs the io tests against their latest releases, so we know when to bump the caps.
+name: io canary
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # weekly, Monday
+  workflow_dispatch:
+
+jobs:
+  latest-readers:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --no-dev --extra io --group test
+      - run: uv pip install --upgrade czifile liffile
+      - run: uv pip list | grep -E "czifile|liffile" >> "$GITHUB_STEP_SUMMARY"
+      - run: uv run --no-sync pytest tests/test_io.py -k "czi or lif" -v --color=yes
