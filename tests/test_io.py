@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -392,6 +394,143 @@ def test_ome_zarr(tmp_path: Path) -> None:
     low = imread(path, level=1)
     assert low.sizes()["X"] == 16
     assert low.scales["X"] == pytest.approx(0.2)
+
+
+def _write_ome_zarr(path: Path, zarr_format: int, ome: dict) -> np.ndarray:
+    """Write a 2-level CZYX image with `ome` metadata, without any validation."""
+    data = np.arange(2 * 3 * 16 * 20, dtype="uint16").reshape(2, 3, 16, 20)
+    driver = "zarr3" if zarr_format == 3 else "zarr"
+    for level in range(2):
+        arr = data[..., :: 2**level, :: 2**level]
+        kvstore = {"driver": "file", "path": str(path / str(level))}
+        spec = {"driver": driver, "kvstore": kvstore}
+        ts.open(
+            spec, create=True, dtype=arr.dtype.name, shape=arr.shape
+        ).result().write(arr).result()
+    _write_group(path, zarr_format, ome)
+    return data
+
+
+def _write_group(path: Path, zarr_format: int, ome: dict) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if zarr_format == 3:
+        meta = {"zarr_format": 3, "node_type": "group", "attributes": {"ome": ome}}
+        (path / "zarr.json").write_text(json.dumps(meta))
+    else:
+        (path / ".zgroup").write_text('{"zarr_format": 2}')
+        (path / ".zattrs").write_text(json.dumps(ome))
+
+
+def _ome_attrs(version: str | None = "0.5") -> dict:
+    axes: list = [{"name": "c", "type": "channel"}]
+    axes += [{"name": x, "type": "space", "unit": "micrometer"} for x in "zyx"]
+    datasets = [
+        {
+            "path": str(i),
+            "coordinateTransformations": [
+                {"type": "scale", "scale": [1, 2, 0.5 * 2**i, 0.5 * 2**i]}
+            ],
+        }
+        for i in range(2)
+    ]
+    window = {"min": 0, "max": 65535, "start": 5, "end": 50}
+    channels = [
+        {"label": x, "color": color, "active": True, "window": window}
+        for x, color in (("a", "00FF00"), ("b", "FF0000"))
+    ]
+    ome: dict = {
+        "multiscales": [{"axes": axes, "datasets": datasets}],
+        "omero": {"channels": channels},
+    }
+    if version == "0.5":
+        ome["version"] = version
+    elif version:
+        ome["multiscales"][0]["version"] = version
+    return ome
+
+
+SCALES = {"Z": 2, "Y": 0.5, "X": 0.5}
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["no-version", "version", "axis-type", "axes", "scale", "omero", "no-omero-keys"],
+)
+def test_not_quite_valid_ome_zarr(
+    tmp_path: Path, defect: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whatever is usable is used: only the invalid part is lost."""
+    ome = _ome_attrs()
+    ms, channels = ome["multiscales"][0], ome["omero"]["channels"]
+    scales, first = SCALES, Channel("a", "#00ff00", (5, 50))
+    if defect == "no-version":
+        del ome["version"]
+    elif defect == "version":
+        ome["version"] = "0.99"
+    elif defect == "axis-type":
+        for ax in ms["axes"]:
+            del ax["type"]
+    elif defect == "axes":
+        del ms["axes"]
+    elif defect == "scale":
+        del ms["datasets"][0]["coordinateTransformations"]
+        scales = {}
+    elif defect == "omero":
+        channels[0].update(label=1, color="nope", window={"start": 0})
+        first = Channel("1")
+    elif defect == "no-omero-keys":
+        channels[0] = {"window": None}
+        first = Channel()
+
+    data = _write_ome_zarr(tmp_path / "x.zarr", 3, ome)
+    img = imread(tmp_path / "x.zarr", level=0)
+    assert (img.reader, img.dims) == ("ome-zarr", ("C", "Z", "Y", "X"))
+    np.testing.assert_array_equal(_read_all(img), data)
+    assert img.scales == scales
+    assert img.channels == (first, Channel("b", "#ff0000", (5, 50)))
+    assert caplog.text.count("Invalid OME-Zarr metadata") == 1
+
+
+@pytest.mark.parametrize("version", ["0.1", "0.3"])
+def test_old_ome_zarr(tmp_path: Path, version: str) -> None:
+    ome = _ome_attrs(version)
+    ms = ome["multiscales"][0]
+    del ms["axes"]
+    if version == "0.3":
+        ms["axes"] = list("czyx")
+    ms["datasets"] = [{"path": "0"}, {"path": "1"}]
+    data = _write_ome_zarr(tmp_path / "x.zarr", 2, ome)
+    img = imread(tmp_path / "x.zarr", level=0)
+    assert img.dims == ("C", "Z", "Y", "X")
+    np.testing.assert_array_equal(_read_all(img), data)
+
+    # ... also in a plate, with a well that's missing
+    plate = tmp_path / "plate.zarr"
+    wells = [{"path": "A/1"}, {"path": "A/2"}]
+    _write_group(plate, 2, {"plate": {"version": version, "wells": wells}})
+    _write_group(plate / "A", 2, {})
+    well = {"version": version, "images": [{"path": "0"}]}
+    _write_group(plate / "A" / "2", 2, {"well": well})
+    _write_ome_zarr(plate / "A" / "2" / "0", 2, ome)
+    img = imread(plate, level=0)
+    assert (img.series_count, img.dims) == (1, ("C", "Z", "Y", "X"))
+    np.testing.assert_array_equal(_read_all(img), data)
+
+
+def test_ome_zarr_missing_levels(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "x.zarr"
+    data = _write_ome_zarr(path, 3, _ome_attrs())
+    shutil.rmtree(path / "0")
+    img = imread(path)
+    np.testing.assert_array_equal(_read_all(img), data[..., ::2, ::2])
+    assert (img.level_count, img.scales) == (1, {"Z": 2, "Y": 1, "X": 1})
+    assert "Missing resolution levels" in caplog.text
+
+    shutil.rmtree(path / "1")
+    with pytest.raises(ValueError, match="no image data found"):
+        imread(path)
 
 
 def test_plain_zarr_arrays(tmp_path: Path) -> None:

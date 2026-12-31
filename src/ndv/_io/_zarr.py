@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from ndv._io._core import (
@@ -19,6 +22,8 @@ from ndv._io._core import (
 
 if TYPE_CHECKING:
     from yaozarrs import ZarrGroup
+
+logger = logging.getLogger("ndv.io")
 
 _ZARR_KEYS = ("zarr.json", ".zattrs", ".zgroup", ".zarray")
 
@@ -123,14 +128,47 @@ def _open_array(path: str) -> tuple[Any, list[str | None]]:
     raise ValueError(f"Not a zarr group or array: {path} ({errors[-1]})")
 
 
+def _ome_metadata(group: ZarrGroup) -> Any:
+    """Return OME metadata, or the raw metadata if it isn't strictly valid.
+
+    Raw metadata has the same attributes as the yaozarrs models, but any may be missing.
+    """
+    error = "unknown version"
+    try:
+        if (meta := group.ome_metadata()) is not None:
+            return meta
+    except ValueError as e:  # (includes pydantic.ValidationError)
+        error = " ".join(str(e).split())[:200]
+    raw = group.attrs.get("ome", group.attrs)
+    if not any(raw.get(key) for key in ("multiscales", "plate", "well")):
+        return None
+    meta = json.loads(json.dumps(dict(raw)), object_hook=lambda d: SimpleNamespace(**d))
+    meta.error = error
+    return meta
+
+
 def _read_image(group: ZarrGroup, level: int | None) -> tuple[Any, list[str], dict]:
-    image = group.ome_metadata()
+    image = _ome_metadata(group)
+    if error := getattr(image, "error", None):
+        logger.warning("Invalid OME-Zarr metadata, using what we can: %s", error)
     ms = image.multiscales[0]
-    axes = ms.axes if hasattr(ms, "axes") else ms.coordinateSystems[-1].axes
-    dims = [_dim_name(ax) or f"dim_{i}" for i, ax in enumerate(axes)]
 
     group.prefetch_children([ds.path for ds in ms.datasets])  # (in parallel)
-    arrays = [_get(group, ds.path) for ds in ms.datasets]
+    found = [(ds, _get(group, ds.path)) for ds in ms.datasets]
+    if missing := [ds.path for ds, arr in found if arr is None]:
+        logger.warning("Missing resolution levels in OME-Zarr image: %s", missing)
+    datasets = [ds for ds, arr in found if arr is not None]
+    arrays = [arr for _, arr in found if arr is not None]
+    if not arrays:
+        raise ValueError("no image data found (only metadata)")
+
+    if hasattr(ms, "coordinateSystems"):
+        axes = ms.coordinateSystems[-1].axes
+    else:
+        axes = getattr(ms, "axes", None) or ()
+    if len(axes) != (ndim := arrays[0].ndim):  # (v0.1 and v0.2 had no axes)
+        axes = "tczyx"[-ndim:] if ndim <= 5 else [None] * ndim
+    dims = [_dim_name(ax) or f"dim_{i}" for i, ax in enumerate(axes)]
     yx = [_yx(dims, a.shape) for a in arrays]
     # bytes actually read per displayed pixel, including whole chunks along Z etc.
     px_bytes = [
@@ -144,29 +182,30 @@ def _read_image(group: ZarrGroup, level: int | None) -> tuple[Any, list[str], di
     store = _to_tensorstore(arrays[level])
 
     scales: dict[str, float] = {}
-    if scale := _find_scale(ms.datasets[level].coordinateTransformations):
+    transforms = getattr(datasets[level], "coordinateTransformations", None)
+    if scale := _find_scale(transforms):
         for dim, ax, s in zip(dims, axes, scale, strict=False):
-            if dim in "XYZ" and (um := to_um(s, ax.unit or "micrometer")):
+            unit = getattr(ax, "unit", None) or "micrometer"
+            if dim in "XYZ" and (um := to_um(s, unit)):
                 scales[dim] = um
 
     channels: list[Channel] = []
     initial_index: dict[str, int] = {}
     if omero := getattr(image, "omero", None):
-        for ch in omero.channels or []:
-            win = ch.window
-            clims = (win.start, win.end) if win and win.end > win.start else None
+        for ch in getattr(omero, "channels", None) or []:
+            label = getattr(ch, "label", None)
             channels.append(
                 Channel(
-                    name=ch.label,
-                    color=normalize_color(ch.color),
-                    clims=clims,
-                    visible=ch.active is not False,
+                    name=None if label is None else str(label),
+                    color=normalize_color(getattr(ch, "color", None)),
+                    clims=_clims(getattr(ch, "window", None)),
+                    visible=getattr(ch, "active", None) is not False,
                 )
             )
-        if rdefs := omero.rdefs:
-            for dim, val in (("Z", rdefs.defaultZ), ("T", rdefs.defaultT)):
-                if val is not None:
-                    initial_index[dim] = val
+        rdefs = getattr(omero, "rdefs", None)
+        for dim in "ZT":
+            if isinstance(val := getattr(rdefs, f"default{dim}", None), int):
+                initial_index[dim] = val
 
     kwargs = {
         "scales": scales,
@@ -179,14 +218,23 @@ def _read_image(group: ZarrGroup, level: int | None) -> tuple[Any, list[str], di
     return store, dims, kwargs
 
 
+def _clims(window: Any) -> tuple[float, float] | None:
+    start, end = getattr(window, "start", None), getattr(window, "end", None)
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return (start, end) if end > start else None
+    return None
+
+
 def _series_nodes(root: ZarrGroup) -> list[Any]:
     """Return the image groups (or arrays) that count as "series" in `root`."""
     import yaozarrs
 
-    meta = root.ome_metadata()
+    meta = _ome_metadata(root)
     if hasattr(meta, "multiscales"):  # a single image
         return [root]
     kind = type(meta).__name__
+    if isinstance(meta, SimpleNamespace):
+        kind = "Plate" if hasattr(meta, "plate") else "Well"
     paths: list[str] = []
     if kind in ("Bf2Raw", "Plate"):
         try:
@@ -197,8 +245,9 @@ def _series_nodes(root: ZarrGroup) -> list[Any]:
         well_paths = [well.path for well in meta.plate.wells]
         root.prefetch_children(well_paths)  # (fetches remote metadata in parallel)
         for wpath in well_paths:
-            wmeta = _get(root, wpath).ome_metadata()
-            paths.extend(f"{wpath}/{im.path}" for im in wmeta.well.images)
+            if (well := _get(root, wpath)) is not None:
+                images = _ome_metadata(well).well.images
+                paths.extend(f"{wpath}/{im.path}" for im in images)
     elif kind == "Well":
         paths = [im.path for im in meta.well.images]
     elif meta is None:  # not OME: look for child images, then child arrays
@@ -207,7 +256,7 @@ def _series_nodes(root: ZarrGroup) -> list[Any]:
             c
             for c in children
             if type(c).__name__ == "ZarrGroup"
-            and hasattr(c.ome_metadata(), "multiscales")
+            and hasattr(_ome_metadata(c), "multiscales")
         ]
         arrays = [c for c in children if type(c).__name__ == "ZarrArray"]
         return images or arrays
