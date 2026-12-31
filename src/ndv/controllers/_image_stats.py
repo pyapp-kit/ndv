@@ -51,11 +51,11 @@ def compute_image_stats(
 
     - ClimsManual: returns the manual values directly; only builds a histogram
       if `need_histogram` is True.
+    - Floats and integers above 16 bits: derives clims from the data; only builds a
+      (256-bin) histogram if `need_histogram` is True.
     - ClimsMinMax without histogram: uses `nanmin`/`nanmax` directly.
-    - ClimsStdDev on float data without histogram: uses `nanmean`/`nanstd`.
-    - All other cases: builds a histogram first (exact bincount for <=16-bit
-      integers via `ihist`, 256-bin `np.histogram` for floats), then derives
-      clims from the counts.
+    - All other cases: builds an exact histogram first (via `ihist` or `bincount`),
+      then derives clims from the counts.
 
     Parameters
     ----------
@@ -84,35 +84,27 @@ def compute_image_stats(
 
     is_small_int = data.dtype.kind in "iu" and data.dtype.itemsize * 8 <= 16
 
+    # Floats and larger integers: the histogram only has 256 bins between min and max,
+    # so a single outlier can put most pixels in one bin. Use the data for the clims.
+    if not is_small_int:
+        # np.nanpercentile doesn't support booleans
+        values = data.view(np.uint8) if data.dtype.kind == "b" else data
+        lo, hi = clim_policy.get_limits(values)
+        counts, edges = (
+            _compute_histogram(data, significant_bits)
+            if need_histogram
+            else (None, None)
+        )
+        return ImageStats(counts, edges, (float(lo), float(hi)))
+
     # Fast path: minmax without histogram — direct nanmin/nanmax is fastest
     if isinstance(clim_policy, ClimsMinMax) and not need_histogram:
         return ImageStats(None, None, _nanminmax(data))
 
-    # Fast path: float stddev without histogram — direct mean/std
-    if isinstance(clim_policy, ClimsStdDev) and not need_histogram and not is_small_int:
-        mean = (
-            float(np.nanmean(data))
-            if clim_policy.center is None
-            else clim_policy.center
-        )
-        std = float(np.nanstd(data))
-        clims = (mean - clim_policy.n_stdev * std, mean + clim_policy.n_stdev * std)
-        return ImageStats(None, None, clims)
-
     # Build histogram, derive clims from counts
-    if is_small_int:
-        bits = significant_bits or data.dtype.itemsize * 8
-        counts, edges = _compute_int_histogram(data, bits)
-        clims = _clims_from_counts(counts, edges, clim_policy, data)
-    else:
-        mi, ma = _nanminmax(data)
-        if mi == ma:
-            clims = (mi, ma)
-            counts = np.array([data.size], dtype=np.intp)
-            edges = np.array([mi, ma + 1], dtype=np.float64)
-        else:
-            counts, edges = np.histogram(data.ravel(), bins=256, range=(mi, ma))
-            clims = _clims_from_counts(counts, edges, clim_policy, data)
+    bits = significant_bits or data.dtype.itemsize * 8
+    counts, edges = _compute_int_histogram(data, bits)
+    clims = _clims_from_counts(counts, edges, clim_policy, data)
     return ImageStats(
         counts if need_histogram else None, edges if need_histogram else None, clims
     )

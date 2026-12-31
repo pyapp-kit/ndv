@@ -178,6 +178,35 @@ def test_single_value_data(
     assert stats.counts is not None
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.int32])
+@pytest.mark.parametrize("need_histogram", [False, True])
+@pytest.mark.parametrize(
+    "policy",
+    [
+        ClimsMinMax(),
+        ClimsPercentile(min_percentile=1, max_percentile=99),
+        ClimsStdDev(n_stdev=2),
+    ],
+    ids=["minmax", "percentile", "stddev"],
+)
+def test_clims_with_outlier(
+    dtype: np.dtype,
+    need_histogram: bool,
+    policy: ClimsMinMax | ClimsPercentile | ClimsStdDev,
+) -> None:
+    """One hot pixel puts all other pixels in the first of the 256 bins."""
+    data = np.arange(10_000, dtype=dtype).reshape(100, 100) % 200
+    data[50, 50] = 1_000_000
+    stats = compute_image_stats(data, policy, need_histogram=need_histogram)
+    assert stats.clims == pytest.approx(policy.get_limits(data))
+
+
+def test_percentile_bool() -> None:
+    data = np.eye(10, dtype=bool)
+    policy = ClimsPercentile(min_percentile=1, max_percentile=99)
+    assert compute_image_stats(data, policy).clims == (0, 1)
+
+
 def test_all_nan_float() -> None:
     data = np.full((10, 10), np.nan, dtype=np.float32)
     with pytest.warns(RuntimeWarning):
