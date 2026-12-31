@@ -12,7 +12,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def read_numpy(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read_numpy(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     if path.suffix.lower() == ".npz":
         with np.load(path) as npz:
             if not npz.files:
@@ -20,12 +22,14 @@ def read_numpy(path: Path, *, series: int = 0, level: int | None = None) -> Imag
             series = check_series(series, len(npz.files))
             data, n_series = npz[npz.files[series]], len(npz.files)
     else:
-        check_series(series, 1)
+        series = check_series(series, 1)
         data, n_series = np.load(path, mmap_mode="r"), 1
     return _wrap(data, path, "numpy", series, n_series)
 
 
-def read_image(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read_image(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import imagecodecs
 
     check_series(series, 1)

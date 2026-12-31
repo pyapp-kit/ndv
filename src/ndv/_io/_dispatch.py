@@ -51,7 +51,7 @@ _INSTALL_HINT = "Install file reading support with: pip install 'ndv[io]'"
 def imread(
     path: str | os.PathLike,
     *,
-    series: int = 0,
+    series: int | None = None,
     level: int | None = None,
     reader: str | None = None,
 ) -> ImageFile:
@@ -65,8 +65,9 @@ def imread(
     ----------
     path : str | os.PathLike
         Path to a file, a zarr directory, or a URL to an (OME-)Zarr store.
-    series : int
-        Which series/scene/position (for files with more than one).  Default 0.
+    series : int | None
+        Which series/scene/position (for files with more than one).  By default, the
+        first one stored in `path` itself (for datasets split over many files).
     level : int | None
         Pyramid level (0 = full resolution).  By default, the highest resolution level
         whose planes are at most 16384 pixels per side is used.

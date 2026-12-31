@@ -29,7 +29,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("path", help="file, zarr directory, or OME-Zarr URL")
     parser.add_argument(
-        "-s", "--series", type=int, default=0, help="series/scene to show (default: 0)"
+        "-s",
+        "--series",
+        type=int,
+        default=None,
+        help="series/scene to show (default: the first one in the file)",
     )
     parser.add_argument(
         "-l",

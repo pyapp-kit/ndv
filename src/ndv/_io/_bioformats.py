@@ -17,12 +17,28 @@ from ndv._io._core import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from bffile import BioFile
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+
+def _own_series(bf: BioFile, filename: str) -> int:
+    """Return the first series with data in this file (of a multi-file OME-TIFF)."""
+    if len(bf) > 1:
+        for i, image in enumerate(bf.ome_metadata.images):
+            for block in image.pixels.tiff_data_blocks:
+                if block.uuid is not None and block.uuid.file_name == filename:
+                    return i
+    return 0
+
+
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     from bffile import BioFile
 
     bf = BioFile(path).open()
     try:
+        if series is None:
+            series = _own_series(bf, path.name)
         series = check_series(series, len(bf))
         n_res = bf.core_metadata(series).resolution_count
         yx = [

@@ -24,7 +24,9 @@ if TYPE_CHECKING:
 _FRAME_DIMS = ("Y", "X", "S")
 
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import czifile
 
     czi = czifile.CziFile(path)
@@ -34,7 +36,7 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
             series = check_series(series, len(scene_ids))
             base = czi.scenes[scene_ids[series]]
         else:
-            check_series(series, 1)
+            series = check_series(series, 1)
             base = czi.scenes()
         yx = [(lvl.sizes.get("Y", 1), lvl.sizes.get("X", 1)) for lvl in base.levels]
         full = base.levels[0]

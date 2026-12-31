@@ -38,7 +38,9 @@ def _channel_names(xml: ET.Element) -> dict[str, str]:
     return names
 
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import liffile
 
     lif = liffile.LifFile(path)

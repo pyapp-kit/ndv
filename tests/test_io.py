@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -41,7 +41,7 @@ from yaozarrs import DimSpec, v05, write  # noqa: E402
 
 import ndv  # noqa: E402
 from ndv._cli import main  # noqa: E402
-from ndv._io import _dispatch  # noqa: E402
+from ndv._io import _bioformats, _dispatch  # noqa: E402
 from ndv._io._zarr import _chunk_depth  # noqa: E402
 
 
@@ -347,7 +347,6 @@ def test_rgb_tiff(tmp_path: Path) -> None:
 
 
 def test_ome_zarr(tmp_path: Path) -> None:
-
     dims = [
         DimSpec(name="c"),
         DimSpec(name="z", scale=0.5, unit="micrometer"),
@@ -471,7 +470,6 @@ def test_imread_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_imread_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-
     bad = tmp_path / "bad.tif"
     bad.write_bytes(b"not a tiff")
     fake = ImageFile(np.zeros((4, 4)), "YX", reader="fake")
@@ -496,7 +494,6 @@ def _fake_loader(results: dict[str, ImageFile]) -> Callable:
 def test_cli_info(
     tmp_path: Path, tczyx: np.ndarray, capsys: pytest.CaptureFixture
 ) -> None:
-
     path = tmp_path / "test.ome.tif"
     tifffile.imwrite(path, tczyx, ome=True, metadata=OME_META)
     main([str(path), "--info"])
@@ -512,7 +509,6 @@ def test_cli_info(
 def test_cli_shows_viewer(
     tmp_path: Path, tczyx: np.ndarray, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-
     shown: dict = {}
     monkeypatch.setattr(ndv, "imshow", lambda data, **kw: shown.update(kw, data=data))
     path = tmp_path / "test.ome.tif"
@@ -606,6 +602,15 @@ def test_multifile_ome_tiff(tmp_path: Path) -> None:
     assert img.scales["X"] == 1.5
     np.testing.assert_array_equal(_read_all(img), b)
 
+    # by default, show the image that is stored in the file that was opened
+    img = imread(tmp_path / "b.ome.tif")
+    assert (img.series, img.series_count) == (1, 2)
+    np.testing.assert_array_equal(_read_all(img), b)
+    np.testing.assert_array_equal(_read_all(imread(tmp_path / "a.ome.tif")), a)
+    np.testing.assert_array_equal(
+        _read_all(imread(tmp_path / "b.ome.tif", series=0)), a
+    )
+
     # an image whose file is missing is skipped by tifffile: metadata must come
     # from the right <Image>
     missing = _ome_image(0, "gone", 1, "gone.ome.tif", "urn:uuid:x", 9.0)
@@ -613,6 +618,38 @@ def test_multifile_ome_tiff(tmp_path: Path) -> None:
     _write_ome(tmp_path / "c.ome.tif", a, _ome_xml(uc, missing, present))
     img = imread(tmp_path / "c.ome.tif")
     assert img.scales["X"] == 0.25
+
+
+def test_bioformats_opens_series_in_file() -> None:
+    def image(*files: str | None) -> SimpleNamespace:
+        blocks = [
+            SimpleNamespace(uuid=f and SimpleNamespace(file_name=f)) for f in files
+        ]
+        return SimpleNamespace(pixels=SimpleNamespace(tiff_data_blocks=blocks))
+
+    images = [image("a.tif"), image("b.tif", "c.tif"), image(None)]
+    bf = MagicMock(ome_metadata=SimpleNamespace(images=images))
+    bf.__len__.return_value = 3
+    names = ("a.tif", "b.tif", "c.tif", "other")
+    assert [_bioformats._own_series(bf, n) for n in names] == [0, 1, 1, 0]
+
+
+@pytest.mark.parametrize(
+    "dtype, clims, expected",
+    [
+        ("uint16", (0, 65535), None),
+        ("uint16", (0, 4095), (0, 4095)),
+        ("int16", (-32768, 32767), None),
+        ("uint8", (0, 255), (0, 255)),
+        ("float32", (0, 65535), (0, 65535)),
+    ],
+)
+def test_full_range_clims_are_ignored(
+    dtype: str, clims: tuple, expected: tuple | None
+) -> None:
+    channels = [Channel("a", clims=clims), Channel("b", clims=(1, 5))]
+    img = ImageFile(np.zeros((2, 4, 4), dtype), "CYX", channels=channels)
+    assert [c.clims for c in img.channels] == [expected, (1, 5)]
 
 
 def test_binary_only_ome_tiff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -704,7 +741,6 @@ def test_pick_level_byte_budget() -> None:
 
 
 def test_chunk_depth() -> None:
-
     dims = ["T", "C", "Z", "Y", "X"]
     v2 = SimpleNamespace(chunks=[1, 2, 64, 64, 64])
     arr = SimpleNamespace(metadata=v2, shape=(5, 2, 100, 512, 512))

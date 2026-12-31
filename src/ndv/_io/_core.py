@@ -209,6 +209,17 @@ class ImageFile(DataWrapper[Any]):
         if len(channels) > 1 and len({ch.color for ch in channels}) == 1:
             # e.g. every channel white: use ndv's default colors instead
             channels = [dataclasses.replace(ch, color=None) for ch in channels]
+        if dt.kind in "iu" and dt.itemsize > 1:
+            # the full range of the dtype is a common placeholder rather than a real
+            # setting, and most data would look black with it: autoscale instead.
+            # (but it's fine for 8-bit data, e.g. RGB images stored as channels)
+            info = np.iinfo(dt)
+            channels = [
+                dataclasses.replace(ch, clims=None)
+                if ch.clims and ch.clims[0] <= info.min and ch.clims[1] >= info.max
+                else ch
+                for ch in channels
+            ]
         self.channels: tuple[Channel, ...] = tuple(channels)
         names = [ch.name for ch in self.channels]
         if isinstance(self._coords.get("C"), range) and names and all(names):
@@ -424,9 +435,11 @@ def pick_level(
     return level % n, n
 
 
-def check_series(series: int, count: int) -> int:
+def check_series(series: int | None, count: int) -> int:
     if count == 0:
         raise ValueError("no images found in file")
+    if series is None:
+        return 0
     if not -count <= series < count:
         raise SeriesError(f"series {series} out of range: file has {count} series")
     return series % count

@@ -30,7 +30,9 @@ def is_zarr(path: str) -> bool:
     return p.is_dir() and any((p / k).exists() for k in _ZARR_KEYS)
 
 
-def read(path: str, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: str, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import yaozarrs
 
     try:

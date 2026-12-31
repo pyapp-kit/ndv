@@ -14,7 +14,9 @@ if TYPE_CHECKING:
 _FRAME_DIMS = {"C", "Y", "X", "S"}
 
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     # nd2 positions (P) are kept as a dimension, rather than as separate series
     import nd2
 

@@ -10,7 +10,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import mrc
 
     check_series(series, 1)

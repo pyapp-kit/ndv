@@ -32,7 +32,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ndv.io")
 
 
-def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
+def read(
+    path: Path, *, series: int | None = None, level: int | None = None
+) -> ImageFile:
     import tifffile
 
     tf = tifffile.TiffFile(path)
@@ -40,6 +42,8 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
         if tf.is_ome and "<BinaryOnly" in (tf.ome_metadata or ""):
             # the real metadata is in a companion file that tifffile can't use
             raise ValueError("BinaryOnly OME-TIFF (metadata in a companion file)")
+        if series is None:
+            series = _own_series(tf)
         series = check_series(series, len(tf.series))
         s = tf.series[series]
         yx = [_yx_shape(lvl) for lvl in s.levels]
@@ -69,6 +73,15 @@ def read(path: Path, *, series: int = 0, level: int | None = None) -> ImageFile:
         level_count=n_levels,
         handle=tf,
     )
+
+
+def _own_series(tf: tifffile.TiffFile) -> int:
+    """Return the first series with data in this file (of a multi-file OME-TIFF)."""
+    if tf.is_ome and len(tf.series) > 1:
+        for i, s in enumerate(tf.series):
+            if any(p is not None and p.parent is tf for p in s.pages):
+                return i
+    return 0
 
 
 def _yx_shape(s: tifffile.TiffPageSeries) -> tuple[int, int]:
