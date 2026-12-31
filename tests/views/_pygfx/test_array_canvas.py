@@ -146,3 +146,12 @@ def test_unsupported_dtypes_are_cast(ndim: int, dtype: str, expected: str) -> No
         np.testing.assert_array_equal(handle.data(), new)
 
     canvas.close()
+
+
+@pytest.mark.usefixtures("any_app")
+def test_complex_data_is_not_cast() -> None:
+    """Casting complex data would silently drop the imaginary part."""
+    canvas = GfxArrayCanvas(ArrayViewerModel())
+    with pytest.raises(ValueError, match="complex64"):
+        canvas.add_image(np.ones((4, 4), dtype=np.complex64))
+    canvas.close()

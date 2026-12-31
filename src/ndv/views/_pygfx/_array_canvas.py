@@ -802,7 +802,7 @@ def _to_gpu_dtype(data: np.ndarray) -> np.ndarray:
     """Cast dtypes that textures don't support (bool and 64-bit)."""
     if data.dtype.kind == "b":
         return data.astype(np.uint8)
-    if data.dtype.itemsize == 8:
+    if data.dtype.kind in "iuf" and data.dtype.itemsize == 8:
         # not (u)int32, where values that don't fit would wrap around
         return data.astype(np.float32)
     return data
