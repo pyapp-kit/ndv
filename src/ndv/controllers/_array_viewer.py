@@ -399,8 +399,13 @@ class ArrayViewer:
         else:
             dtype = np.dtype(dtype)
         if dtype.kind in "iu":
-            iinfo = np.iinfo(dtype)
-            ctrl.lut_model.clim_bounds = (iinfo.min, iinfo.max)
+            if dtype.itemsize == 8:
+                # float64 can't resolve ticks near these limits: pygfx's ruler would
+                # loop forever (allocating memory) when drawing a histogram
+                ctrl.lut_model.clim_bounds = (None, None)
+            else:
+                iinfo = np.iinfo(dtype)
+                ctrl.lut_model.clim_bounds = (iinfo.min, iinfo.max)
 
     def _set_model_connected(
         self, model: ArrayDisplayModel, connect: bool = True

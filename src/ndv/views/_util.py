@@ -14,7 +14,10 @@ def downsample_data(
 ) -> tuple[np.ndarray, tuple[int, ...]]:
     """Downsample data so no axis exceeds max_size.
 
-    Returns the (possibly downsampled view) data and the per-axis stride factors.
+    Returns the (possibly downsampled) data and the per-axis stride factors.
+    When any axis is strided, the result is a contiguous copy of the reduced array,
+    so it does not keep the full-resolution source array alive. Data that already
+    fits is returned as is.
     """
     factors = tuple(
         int(np.ceil(s / max_size)) if s > max_size else 1 for s in data.shape
@@ -29,5 +32,5 @@ def downsample_data(
                 factors,
             )
         slices = tuple(slice(None, None, f) for f in factors)
-        data = data[slices]
+        data = data[slices].copy()
     return data, factors

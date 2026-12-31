@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import gc
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
+import cmap
 import numpy as np
 import pytest
 import wgpu
@@ -109,4 +110,48 @@ def test_no_gpu_memory_leak_on_remove() -> None:
     # assert that no new GPU resources are still alive after the add/remove cycles
     assert sum(tracker.amounts.values()) <= baseline
 
+    canvas.close()
+
+
+@pytest.mark.usefixtures("any_app")
+@pytest.mark.parametrize("ndim", [2, 3])
+@pytest.mark.parametrize(
+    "dtype, expected",
+    [
+        ("bool", "uint8"),
+        ("int64", "float32"),
+        ("uint64", "float32"),
+        ("float64", "float32"),
+        ("int32", "int32"),
+        ("uint16", "uint16"),
+    ],
+)
+def test_unsupported_dtypes_are_cast(ndim: int, dtype: str, expected: str) -> None:
+    """Textures don't support bool or 64-bit data, so it must be cast."""
+    canvas = GfxArrayCanvas(ArrayViewerModel())
+    _force_canvas_size(canvas)
+    canvas.set_ndim(cast("Literal[2, 3]", ndim))
+    add = canvas.add_image if ndim == 2 else canvas.add_volume
+
+    data = (np.arange(8**ndim).reshape((8,) * ndim) % 2).astype(dtype)
+    handle = add(data)
+    handle.set_colormap(cmap.Colormap("gray"))
+    assert handle.data().dtype == expected
+    np.testing.assert_array_equal(handle.data(), data)
+    assert not np.shares_memory(handle.data(), data)
+
+    for new in (1 - data.astype("uint8"), np.ones((4,) * ndim)):  # same, new shape
+        handle.set_data(new.astype(dtype))
+        assert handle.data().dtype == expected
+        np.testing.assert_array_equal(handle.data(), new)
+
+    canvas.close()
+
+
+@pytest.mark.usefixtures("any_app")
+def test_complex_data_is_not_cast() -> None:
+    """Casting complex data would silently drop the imaginary part."""
+    canvas = GfxArrayCanvas(ArrayViewerModel())
+    with pytest.raises(ValueError, match="complex64"):
+        canvas.add_image(np.ones((4, 4), dtype=np.complex64))
     canvas.close()

@@ -225,3 +225,25 @@ def test_lut_view_name_resolution() -> None:
     # clearing lut.name reverts to fallback
     lut.name = ""
     assert view.last_name == "DAPI"
+
+
+def test_tensorstore_isel_after_slicing() -> None:
+    """Indices are relative to the slice, not to the original store."""
+    ts = __import__("pytest").importorskip("tensorstore")
+
+    data = np.arange(20 * 4 * 5, dtype=np.uint16).reshape(20, 4, 5)
+    store = ts.array(data)
+    labeled = store[ts.d[:].label["z", "y", "x"]]
+
+    for sliced, expected in [
+        (store[10:20], data[10:20]),
+        (store[2:20:2], data[2:20:2]),
+        (store[:, 1:4], data[:, 1:4]),
+        (labeled[10:20], data[10:20]),
+    ]:
+        wrapper = DataWrapper.create(sliced)
+        assert tuple(wrapper.sizes().values()) == expected.shape
+        for i in (0, 5):
+            result = wrapper.isel({0: i, 1: slice(0, 3)})
+            np.testing.assert_array_equal(result, expected[i, 0:3])
+    assert wrapper.dims == ("z", "y", "x")
