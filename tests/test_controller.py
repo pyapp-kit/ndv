@@ -210,6 +210,25 @@ def test_canvas_interaction() -> None:
 
 
 @no_type_check
+@pytest.mark.parametrize(
+    "dtype, bounds",
+    [
+        ("int32", (-(2**31), 2**31 - 1)),
+        ("int64", (None, None)),
+        ("uint64", (None, None)),
+        ("float32", (None, None)),
+    ],
+)
+@_patch_views
+def test_clim_bounds_from_dtype(dtype: str, bounds: tuple) -> None:
+    """64-bit limits are too large for the histogram axis (it would hang)."""
+    ctrl = ArrayViewer()
+    ctrl._async = False
+    ctrl.data = np.zeros((4, 4), dtype=dtype)
+    assert ctrl._lut_controllers[None].lut_model.clim_bounds == bounds
+
+
+@no_type_check
 @_patch_views
 def test_histogram_controller() -> None:
     ctrl = ArrayViewer()
