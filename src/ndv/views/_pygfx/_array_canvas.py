@@ -798,6 +798,16 @@ def _get_max_texture_sizes() -> tuple[int | None, int | None]:
         return None, None
 
 
+def _to_gpu_dtype(data: np.ndarray) -> np.ndarray:
+    """Cast dtypes that textures don't support (bool and 64-bit)."""
+    if data.dtype.kind == "b":
+        return data.astype(np.uint8)
+    if data.dtype.kind in "iuf" and data.dtype.itemsize == 8:
+        # not (u)int32, where values that don't fit would wrap around
+        return data.astype(np.float32)
+    return data
+
+
 def _downcast_and_downsample(
     data: T, three_d: bool, *, warn: bool = True, copy: bool = True
 ) -> tuple[T, tuple[int, ...]]:
@@ -806,9 +816,11 @@ def _downcast_and_downsample(
         maxd = _get_max_texture_sizes()[1 if three_d else 0]
         if maxd is not None:
             data, downsample_factors = downsample_data(data, maxd, warn=warn)  # type: ignore[assignment]
+        source = data
+        data = _to_gpu_dtype(data)  # type: ignore[assignment]
         # pygfx uses a view of the data without copy, so if we don't copy it here,
-        # the original data will be modified when the texture changes. Strided data
-        # is already a fresh copy of the reduced array.
-        if copy and not any(f > 1 for f in downsample_factors):
+        # the original data will be modified when the texture changes. Strided or cast
+        # data is already a fresh copy.
+        if copy and data is source and not any(f > 1 for f in downsample_factors):
             data = data.copy()
     return data, downsample_factors  # pyright: ignore[reportReturnType]

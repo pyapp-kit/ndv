@@ -592,10 +592,11 @@ T = TypeVar("T", bound="np.ndarray | None")
 
 
 def _downcast(data: T) -> T:
-    """Downcast >32bit data to 32bit."""
-    # downcast to 32bit, preserving int/float
+    """Cast dtypes that textures don't support (bool, >16bit ints, >32bit floats)."""
     if data is not None:
-        if np.issubdtype(data.dtype, np.integer) and data.dtype.itemsize > 2:
+        if data.dtype.kind == "b":
+            data = data.astype(np.uint8)  # type: ignore[assignment]
+        elif np.issubdtype(data.dtype, np.integer) and data.dtype.itemsize > 2:
             warnings.warn("Downcasting integer data to uint16.", stacklevel=2)
             data = data.astype(np.uint16)  # type: ignore[assignment]
         elif np.issubdtype(data.dtype, np.floating) and data.dtype.itemsize > 4:
