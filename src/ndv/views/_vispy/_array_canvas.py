@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import warnings
-from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 from weakref import ReferenceType, WeakValueDictionary
 
@@ -91,8 +90,13 @@ class VispyImageHandle(ImageHandle):
         return self._visual.clim
 
     def set_clims(self, clims: tuple[float, float]) -> None:
-        with suppress(ZeroDivisionError):
-            self._visual.clim = clims
+        cmin, cmax = clims
+        if cmin == cmax:
+            # VisPy maps equal clims to (cmin, inf) -> 0.0 (black) or raises
+            # ZeroDivisionError; widen to a unit span centered on the value.
+            cmin -= 0.5
+            cmax += 0.5
+        self._visual.clim = (cmin, cmax)
 
     def gamma(self) -> float:
         return self._visual.gamma  # type: ignore [no-any-return]
