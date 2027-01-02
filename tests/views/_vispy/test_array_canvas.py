@@ -58,3 +58,37 @@ def test_bool_data(ndim: int) -> None:
     handle.set_data(~data)
     np.testing.assert_array_equal(handle.data(), ~data)
     canvas.close()
+
+
+@pytest.mark.usefixtures("any_app")
+@pytest.mark.parametrize("ndim", [2, 3])
+@pytest.mark.parametrize("fill_value", [0, 1])
+def test_constant_array_clims_visible(ndim: int, fill_value: int) -> None:
+    """Constant arrays (np.zeros, np.ones) should widen equal clims to stay visible."""
+    import cmap
+
+    canvas = VispyArrayCanvas(ArrayViewerModel())
+    canvas.set_ndim(cast("Literal[2, 3]", ndim))
+    shape = (10, 10) if ndim == 2 else (4, 10, 10)
+    data = np.full(shape, fill_value, dtype=np.uint8)
+    handle = canvas.add_image(data) if ndim == 2 else canvas.add_volume(data)
+    handle.set_colormap(cmap.Colormap("gray"))
+
+    val = float(fill_value)
+    handle.set_clims((val, val))
+    cmin, cmax = handle.clims()
+    assert cmin < cmax
+    assert (cmin, cmax) == pytest.approx((val - 0.5, val + 0.5))
+
+    if ndim == 2:
+        canvas.set_range(margin=0)
+        rendered = canvas._canvas.render()
+        h, w = rendered.shape[:2]
+        center_rgb = rendered[h // 2, w // 2, :3]
+        assert np.all(center_rgb > 0)
+
+    # Non-equal clims should be preserved unchanged
+    handle.set_clims((0.0, 10.0))
+    assert handle.clims() == (0.0, 10.0)
+
+    canvas.close()
